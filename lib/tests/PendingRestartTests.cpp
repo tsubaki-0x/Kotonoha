@@ -33,12 +33,7 @@ public:
       : Runtime("Pending restart tests", "1", "org.kotonoha.pending") {}
 };
 
-void testSaveFailureRollback(Engine &engine,
-                             const std::filesystem::path &settingsPath,
-                             bool &failAfterPublish) {
-  const auto original = engine.GetSettings();
-  engine.saveSettings();
-
+EngineSettings makePendingSettings(const EngineSettings &original) {
   auto pending = original;
   pending.renderer = original.renderer == "metal" ? "opengl" : "metal";
   pending.renderScale = 0.75f;
@@ -46,17 +41,75 @@ void testSaveFailureRollback(Engine &engine,
   pending.upscaling.backend = UpscaleBackend::MetalFX;
   pending.upscaling.factor = 1.5f;
 #endif
+  return pending;
+}
+
+void requirePendingSettings(const EngineSettings &persisted,
+                            const EngineSettings &expected,
+                            const char *message) {
+  require(persisted.renderer == expected.renderer &&
+              std::abs(persisted.renderScale - expected.renderScale) < 0.001f &&
+              std::abs(persisted.masterVolume - expected.masterVolume) <
+                  0.001f,
+          message);
+#if KOTONOHA_ENABLE_UPSCALER
+  require(persisted.upscaling.backend == expected.upscaling.backend &&
+              std::abs(persisted.upscaling.factor -
+                       expected.upscaling.factor) < 0.001f,
+          message);
+#endif
+}
+
+void testPendingMutatorRollback(Engine &engine,
+                                const std::filesystem::path &settingsPath,
+                                bool &failAfterPublish) {
+  const auto original = engine.GetSettings();
+  const auto pending = makePendingSettings(original);
+  engine.saveSettings();
+
+  failAfterPublish = true;
+  bool setFailed = false;
+  try {
+    engine.setPendingRestartSettings(pending);
+  } catch (const std::exception &) {
+    setFailed = true;
+  }
+  require(setFailed, "SET reports a post-publication durability failure");
+  engine.saveSettings();
+  requirePendingSettings(EngineSettings::load(settingsPath.string()), original,
+                         "Failed SET restores the previous no-pending state on disk and in memory");
+
+  engine.setPendingRestartSettings(pending);
+  failAfterPublish = true;
+  bool clearFailed = false;
+  try {
+    engine.clearPendingRestartSettings();
+  } catch (const std::exception &) {
+    clearFailed = true;
+  }
+  require(clearFailed, "CLEAR reports a post-publication durability failure");
+  engine.saveSettings();
+  requirePendingSettings(EngineSettings::load(settingsPath.string()), pending,
+                         "Failed CLEAR restores the previous pending state on disk and in memory");
+
+  engine.clearPendingRestartSettings();
+  requirePendingSettings(EngineSettings::load(settingsPath.string()), original,
+                         "Successful CLEAR persists the live settings");
+}
+
+void testSaveFailureRollback(Engine &engine,
+                             const std::filesystem::path &settingsPath,
+                             bool &failAfterPublish) {
+  const auto original = engine.GetSettings();
+  engine.saveSettings();
+
+  const auto pending = makePendingSettings(original);
   engine.setPendingRestartSettings(pending);
 
   const auto savedPending = EngineSettings::load(settingsPath.string());
   require(savedPending.renderer == pending.renderer &&
               std::abs(savedPending.renderScale - pending.renderScale) < 0.001f,
           "Pending renderer and render scale are persisted before APPLY");
-
-  auto backup = settingsPath;
-  backup += ".backup";
-  std::filesystem::rename(settingsPath, backup);
-  std::filesystem::create_directory(settingsPath);
 
   auto desired = original;
   desired.masterVolume = original.masterVolume < 0.5f ? 0.75f : 0.25f;
@@ -78,20 +131,18 @@ void testSaveFailureRollback(Engine &engine,
           "Post-publication failure restores the previous live settings");
   const auto restoredAfterPublishFailure =
       EngineSettings::load(settingsPath.string());
-  require(restoredAfterPublishFailure.renderer == pending.renderer &&
-              std::abs(restoredAfterPublishFailure.renderScale -
-                       pending.renderScale) < 0.001f,
-          "Post-publication failure rewrites the previous pending renderer state to disk");
-#if KOTONOHA_ENABLE_UPSCALER
-  require(restoredAfterPublishFailure.upscaling.backend ==
-                  pending.upscaling.backend &&
-              std::abs(restoredAfterPublishFailure.upscaling.factor -
-                       pending.upscaling.factor) < 0.001f,
-          "Post-publication failure restores the pending upscaler on disk");
-#endif
+  requirePendingSettings(restoredAfterPublishFailure, pending,
+                         "Post-publication failure rewrites the previous pending renderer state to disk");
+  require(std::abs(restoredAfterPublishFailure.masterVolume -
+                   original.masterVolume) < 0.001f,
+          "Post-publication failure restores the previous live settings on disk");
 
   // Also cover a failure before publication, where the first and rollback
   // writes both fail until the destination is repaired.
+  auto backup = settingsPath;
+  backup += ".backup";
+  std::filesystem::rename(settingsPath, backup);
+  std::filesystem::create_directory(settingsPath);
   bool saveFailed = false;
   try {
     engine.applySettingsAndClearPendingRestart(desired);
@@ -174,8 +225,9 @@ int main() {
     Engine engine(runtime, options);
     SDL_HideWindow(&engine.GetWindow());
     testVSyncApplyPolicy();
+    testPendingMutatorRollback(engine, settingsPath, failAfterPublish);
     testSaveFailureRollback(engine, settingsPath, failAfterPublish);
-    std::cout << "Pending renderer APPLY transaction tests passed\n";
+    std::cout << "Pending renderer/display settings transaction tests passed\n";
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "Pending restart tests: " << error.what() << '\n';

@@ -243,6 +243,42 @@ void TestUnsafePathsFailClosed() {
                 "Case-mismatched organized JSON silently selected flat fallback");
 }
 
+void TestMacBundleTranslationsFallback() {
+  Scratch temp;
+  const auto userData = temp.folder / "user-data";
+  fs::create_directories(userData);
+  const auto settings = (userData / "settings.json").string();
+  const auto installation = temp.folder / "SchoolDaysHQ-macOS";
+  const auto resources =
+      installation / "SchoolDays.app" / "Contents" / "Resources";
+  const auto bundledTranslations = installation / "translations";
+  temp.Write(bundledTranslations / "jsons" / "es.json", "{}");
+  temp.Write(bundledTranslations / "scripts" / "Script - Spanish.GPK");
+
+  Require(Profile::detail::BundleTranslationsDirectory(resources) ==
+              bundledTranslations,
+          "macOS bundle path did not resolve the external installation translations folder");
+#if defined(__APPLE__)
+  const auto selected =
+      Profile::detail::Translations(settings, resources);
+  Require(selected == bundledTranslations &&
+              Profile::detail::Locate(selected, "jsons", "es.json") ==
+                  bundledTranslations / "jsons" / "es.json" &&
+              Profile::detail::Locate(selected, "scripts",
+                                      "Script - Spanish.GPK") ==
+                  bundledTranslations / "scripts" / "Script - Spanish.GPK",
+          "Clean macOS package could not discover its external JSON/GPK translations");
+
+  const auto userTranslations = userData / "translations";
+  temp.Write(userTranslations / "jsons" / "pt-BR.json", "{}");
+  Require(Profile::detail::Translations(settings, resources) == userTranslations,
+          "Player-managed translations must take precedence over packaged defaults");
+#endif
+  Require(Profile::detail::BundleTranslationsDirectory(
+              temp.folder / "not-a-bundle" / "Resources").empty(),
+          "An ordinary Resources directory was mistaken for a macOS app bundle");
+}
+
 } // namespace
 
 int main() {
@@ -251,6 +287,7 @@ int main() {
     TestOrganizedAndLegacyFallback();
     TestMatchingLxhJsonAndReviewManifests();
     TestUnsafePathsFailClosed();
+    TestMacBundleTranslationsFallback();
     std::cout << "SchoolDaysTranslationLayoutTest PASS\n";
   } catch (const std::exception &error) {
     std::cerr << "SchoolDaysTranslationLayoutTest FAIL: " << error.what()

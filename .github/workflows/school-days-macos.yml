@@ -99,6 +99,7 @@ jobs:
           cmake --build build-school-days --parallel 3 --target
           SchoolDays KotonohaUpscalerPolicyTests KotonohaDirectoryTests
           KotonohaPendingRestartTests
+          SchoolDaysGpkLanguageProfileTest SchoolDaysTranslationLayoutTest
           SchoolDaysLauncherTest SchoolDaysDisplayPolicyTest
           SchoolDaysConfigMenuDisplayTest
       - name: Verify native architecture and linked graphics frameworks
@@ -127,7 +128,7 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: >-
           ctest --test-dir build-school-days
-          -R '^(Kotonoha\.(UpscalerPolicy|BundleLayout\.SchoolDays|Directories|PendingRestart)|SchoolDays(LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke)|SchoolDays\.SubtitleStylesAss)$'
+          -R '^(Kotonoha[.](UpscalerPolicy|BundleLayout[.]SchoolDays|Directories|PendingRestart)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss)|SchoolDays(LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
           --output-on-failure --no-tests=error
       - name: Package signed native application
         shell: bash

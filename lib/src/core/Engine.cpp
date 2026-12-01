@@ -611,8 +611,19 @@ void Engine::setPendingRestartSettings(const EngineSettings &value) {
   pendingRestartSettings = value;
   try {
     saveSettings();
-  } catch (...) {
+  } catch (const std::exception &error) {
+    const std::string failure = error.what();
     pendingRestartSettings = previous;
+    try {
+      // The atomic writer can report a durability error after publishing the
+      // new file. Rewrite the previous pending/live composite before
+      // propagating the failed SET operation.
+      saveSettings();
+    } catch (const std::exception &rollback) {
+      throw std::runtime_error(
+          failure + "; persisted pending-settings rollback failed: " +
+          rollback.what());
+    }
     throw;
   }
 }
@@ -624,8 +635,18 @@ void Engine::clearPendingRestartSettings() {
   pendingRestartSettings.reset();
   try {
     saveSettings();
-  } catch (...) {
+  } catch (const std::exception &error) {
+    const std::string failure = error.what();
     pendingRestartSettings = previous;
+    try {
+      // As above, a failed durability report may follow publication. Restore
+      // the prior pending override on disk as well as in memory.
+      saveSettings();
+    } catch (const std::exception &rollback) {
+      throw std::runtime_error(
+          failure + "; persisted pending-settings rollback failed: " +
+          rollback.what());
+    }
     throw;
   }
 }

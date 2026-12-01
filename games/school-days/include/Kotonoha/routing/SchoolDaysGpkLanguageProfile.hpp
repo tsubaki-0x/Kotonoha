@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Kotonoha/Filesystem/StoragePaths.hpp>
+
 // School Days-specific, opt-in native translation packs. Generic Kotonoha
 // EngineSettings and its JSON translation format remain untouched. The
 // launcher stores only a locale ID in the game profile; no absolute paths to
@@ -122,10 +124,36 @@ inline void ValidateBasename(const std::string &filename,
                                 " translation filename");
 }
 
-inline fs::path Translations(const std::string &settingsFile) {
+inline fs::path BundleTranslationsDirectory(const fs::path &resources) {
+  if (resources.empty()) return {};
+  const auto contents = resources.parent_path();
+  const auto bundle = contents.parent_path();
+  if (resources.filename() != "Resources" || contents.filename() != "Contents" ||
+      bundle.extension() != ".app")
+    return {};
+  return bundle.parent_path() / "translations";
+}
+
+inline fs::path Translations(const std::string &settingsFile,
+                             const fs::path &resourcesOverride = {}) {
   if (settingsFile.empty())
     throw std::invalid_argument("School Days translation requires settings path");
-  return fs::path(settingsFile).parent_path() / "translations";
+  const auto userTranslations =
+      fs::path(settingsFile).parent_path() / "translations";
+  // Player-managed copies take precedence. A clean macOS package instead
+  // keeps translations beside SchoolDays.app, outside the signed bundle and
+  // outside the writable save directory.
+  if (detail::CheckedDirectory(userTranslations)) return userTranslations;
+#if defined(__APPLE__)
+  const auto resources = resourcesOverride.empty()
+                             ? Kotonoha::resourceDirectory()
+                             : resourcesOverride;
+  const auto bundled = BundleTranslationsDirectory(resources);
+  if (!bundled.empty() && detail::CheckedDirectory(bundled)) return bundled;
+#else
+  (void)resourcesOverride;
+#endif
+  return userTranslations;
 }
 
 inline fs::path Locate(const fs::path &root, const std::string &subfolder,
