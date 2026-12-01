@@ -259,6 +259,30 @@ kotonoha_preload_asset(SchoolDays
     "${CMAKE_CURRENT_SOURCE_DIR}/game-assets/school-days-hq.ktnroute"
     "/game-assets/school-days-hq.ktnroute")
 
+# Native macOS smoke tests launch the real .app while local game assets remain
+# external to the signed bundle. Mirror the final package layout by staging only
+# the two tracked public files beside SchoolDays.app; never copy private retail
+# data or the complete workstation game-assets directory into CI output.
+if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
+   KOTONOHA_BUILD_MACOS_BUNDLES AND BUILD_TESTING)
+    get_target_property(_school_days_runtime_output SchoolDays RUNTIME_OUTPUT_DIRECTORY)
+    if(NOT _school_days_runtime_output)
+        message(FATAL_ERROR "School Days macOS runtime output directory is undefined")
+    endif()
+    set(_school_days_test_game_assets "${_school_days_runtime_output}/game-assets")
+    add_custom_target(SchoolDaysTestExternalAssets
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_school_days_test_game_assets}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/game-assets/school-days-hq.ktnroute"
+            "${_school_days_test_game_assets}/school-days-hq.ktnroute"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/game-assets/styles.ass"
+            "${_school_days_test_game_assets}/styles.ass"
+        COMMENT "Stage tracked public School Days assets beside the macOS app for smoke tests"
+        VERBATIM)
+    add_dependencies(SchoolDays SchoolDaysTestExternalAssets)
+endif()
+
 # Embed approved custom Display UI, identically in Windows and Android
 # DEV/DIST. Retail-derived General/Sound edits require an explicit private QA
 # opt-in. Source bytes and the generated header stay outside Git.

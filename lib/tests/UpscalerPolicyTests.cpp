@@ -62,7 +62,9 @@ void metalFXOutputSizing() {
 
   const SDL_Point heightLimited =
       CalculateMetalFXOutputSize(1440, 810, 1920.0f, 1080.0f, 0.9f, 1.5f);
-  require(heightLimited.x == 1920 && heightLimited.y == 972 &&
+  // 0.9f is represented slightly below 0.9; hard caps are floored rather
+  // than rounded up, so the safe physical-height result is 971 pixels.
+  require(heightLimited.x == 1920 && heightLimited.y == 971 &&
               heightLimited.x % 1440 != 0 && heightLimited.y % 810 != 0,
           "MetalFX must honor heightScale and allow non-integer per-axis scale ratios");
 

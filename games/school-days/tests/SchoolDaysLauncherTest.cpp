@@ -483,9 +483,13 @@ int main(int argc, char **argv) {
             "The selected route was not remembered");
     SchoolDays::Launcher explicitRoute(settings, fixtures.string(),
                                        original.string());
-    require(explicitRoute.routePath() == original.string() &&
-                explicitRoute.routeValid(),
-            "An explicit route must override the remembered route");
+    const fs::path selectedExplicitRoute(explicitRoute.routePath());
+    require(explicitRoute.routeValid() &&
+                fs::equivalent(selectedExplicitRoute, original) &&
+                !fs::equivalent(selectedExplicitRoute, custom),
+            "An explicit route must override the remembered route (selected=" +
+                selectedExplicitRoute.string() + ", explicit=" +
+                original.string() + ", remembered=" + custom.string() + ")");
 
     const auto documents = (temporary.path / "documents").string();
     {

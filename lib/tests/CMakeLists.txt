@@ -56,10 +56,15 @@ add_test(NAME Kotonoha.DisplayModeCatalog COMMAND KotonohaDisplayModeCatalogTest
 
 add_executable(KotonohaDirectoryTests DirectoryTests.cpp)
 target_link_libraries(KotonohaDirectoryTests PRIVATE KotonohaEngine)
+# These tests resolve and load the default engine font from SDL_GetBasePath().
+# Non-app test binaries share <build>/bin, separate from the macOS .app bundle,
+# so stage the public engine assets beside them just as the app bundle does.
+kotonoha_copy_assets(KotonohaDirectoryTests)
 add_test(NAME Kotonoha.Directories COMMAND KotonohaDirectoryTests)
 
 add_executable(KotonohaPendingRestartTests PendingRestartTests.cpp)
 target_link_libraries(KotonohaPendingRestartTests PRIVATE KotonohaEngine)
+kotonoha_copy_assets(KotonohaPendingRestartTests)
 add_test(NAME Kotonoha.PendingRestart COMMAND KotonohaPendingRestartTests)
 set_tests_properties(Kotonoha.PendingRestart PROPERTIES
     ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")

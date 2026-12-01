@@ -97,7 +97,7 @@ jobs:
       - name: Build native app and focused synthetic tests
         run: >-
           cmake --build build-school-days --parallel 3 --target
-          SchoolDays KotonohaUpscalerPolicyTests KotonohaDirectoryTests
+          SchoolDays KotonohaCommandLineTests KotonohaUpscalerPolicyTests KotonohaDirectoryTests
           KotonohaPendingRestartTests
           SchoolDaysGpkLanguageProfileTest SchoolDaysTranslationLayoutTest
           SchoolDaysLauncherTest SchoolDaysDisplayPolicyTest
@@ -112,6 +112,7 @@ jobs:
           test -d "$app/Contents/Frameworks"
           test -f "$engine"
           test "$(lipo -archs "$exe")" = "${{ matrix.arch }}"
+          test "$(lipo -archs "$engine")" = "${{ matrix.arch }}"
           otool -L "$exe" | tee "$RUNNER_TEMP/schooldays-libraries.txt"
           # MetalFX is linked PRIVATE to the shared KotonohaEngine dylib, not
           # directly to the thin SchoolDays executable.
@@ -128,7 +129,7 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: >-
           ctest --test-dir build-school-days
-          -R '^(Kotonoha[.](UpscalerPolicy|BundleLayout[.]SchoolDays|Directories|PendingRestart)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss)|SchoolDays(LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
+          -R '^(Kotonoha[.](CommandLine|UpscalerPolicy|BundleLayout[.]SchoolDays|Directories|PendingRestart)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss)|SchoolDays(LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
           --output-on-failure --no-tests=error
       - name: Package signed native application
         shell: bash
