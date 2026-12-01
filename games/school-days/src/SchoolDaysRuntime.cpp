@@ -4427,13 +4427,7 @@ void Runtime::activateDesktopDisplayControl(int control) {
           live.upscaling = previous.upscaling;
           live.renderScale = previous.renderScale;
           draft.validate();
-          engine->applySettings(live, false);
-          try {
-            engine->setPendingRestartSettings(draft);
-          } catch (...) {
-            engine->applySettings(previous, false);
-            throw;
-          }
+          engine->applySettingsAndSetPendingRestart(live, draft);
           desktopPendingRendererRestart = draft;
         } else {
           engine->applySettingsAndClearPendingRestart(draft);

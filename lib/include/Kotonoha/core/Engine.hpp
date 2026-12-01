@@ -87,6 +87,9 @@ private:
   std::optional<EngineSettings> pendingRestartSettings;
   std::string settingsPath;
   std::function<void(const EngineSettings &)> settingsWriterForTesting;
+  void saveSettingsSnapshot(
+      const EngineSettings &live,
+      const std::optional<EngineSettings> &pending) const;
   bool settingsLoadedFromDisk = false;
   std::optional<AssStyle> subtitleStyle;
   std::unique_ptr<SettingsMenu> settingsMenu;
@@ -212,6 +215,11 @@ public:
   void applySettings(const EngineSettings &value, bool persist = true);
   void setPendingRestartSettings(const EngineSettings &value);
   void clearPendingRestartSettings();
+  // Apply renderer-independent settings and install a deferred renderer choice
+  // as one persistence transaction. If SET fails, attempt to restore both
+  // live and pending state and rewrite the previous composite to disk.
+  void applySettingsAndSetPendingRestart(const EngineSettings &live,
+                                         const EngineSettings &pending);
   // Apply live settings and remove any deferred renderer/upscaler choice in
   // one persistence transaction. If saving fails, live and pending state are
   // restored and the previous persisted state is rewritten; a second write

@@ -97,6 +97,52 @@ void testPendingMutatorRollback(Engine &engine,
                          "Successful CLEAR persists the live settings");
 }
 
+void testLiveAndPendingSetRollback(Engine &engine,
+                                  const std::filesystem::path &settingsPath,
+                                  bool &failAfterPublish) {
+  const auto original = engine.GetSettings();
+  const auto previousPending = makePendingSettings(original);
+  engine.setPendingRestartSettings(previousPending);
+
+  auto live = original;
+  live.masterVolume = original.masterVolume < 0.5f ? 0.75f : 0.25f;
+  auto attemptedPending = previousPending;
+  attemptedPending.renderScale = 0.5f;
+  attemptedPending.upscaling.factor = 2.0f;
+
+  // Reproduce macOS Display Options APPLY: live window-independent settings
+  // are applied first, then a deferred renderer choice is persisted. If that
+  // SET reports a post-publication failure, both layers must roll back.
+  failAfterPublish = true;
+  bool setFailed = false;
+  try {
+    engine.applySettingsAndSetPendingRestart(live, attemptedPending);
+  } catch (const std::exception &) {
+    setFailed = true;
+  }
+  require(setFailed,
+          "Combined live+pending APPLY reports a post-publication SET failure");
+  require(std::abs(engine.GetSettings().masterVolume - original.masterVolume) <
+              0.001f,
+          "Combined live+pending APPLY restores the previous live settings");
+
+  const auto restored = EngineSettings::load(settingsPath.string());
+  requirePendingSettings(
+      restored, previousPending,
+      "Failed combined APPLY restores the previous pending renderer state on disk");
+  require(std::abs(restored.masterVolume - original.masterVolume) < 0.001f,
+          "Failed combined APPLY restores the previous live settings on disk");
+  engine.saveSettings();
+  const auto restoredAfterResave = EngineSettings::load(settingsPath.string());
+  requirePendingSettings(
+      restoredAfterResave, previousPending,
+      "Failed combined APPLY also restores the previous pending state in memory");
+
+  engine.clearPendingRestartSettings();
+  engine.applySettings(original, false);
+  engine.saveSettings();
+}
+
 void testSaveFailureRollback(Engine &engine,
                              const std::filesystem::path &settingsPath,
                              bool &failAfterPublish) {
@@ -226,6 +272,7 @@ int main() {
     SDL_HideWindow(&engine.GetWindow());
     testVSyncApplyPolicy();
     testPendingMutatorRollback(engine, settingsPath, failAfterPublish);
+    testLiveAndPendingSetRollback(engine, settingsPath, failAfterPublish);
     testSaveFailureRollback(engine, settingsPath, failAfterPublish);
     std::cout << "Pending renderer/display settings transaction tests passed\n";
     return 0;

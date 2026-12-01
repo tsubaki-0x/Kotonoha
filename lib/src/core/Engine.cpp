@@ -591,13 +591,19 @@ void Engine::applySettings(const EngineSettings &value, bool persist) {
 }
 
 void Engine::saveSettings() const {
+  saveSettingsSnapshot(settings, pendingRestartSettings);
+}
+
+void Engine::saveSettingsSnapshot(
+    const EngineSettings &live,
+    const std::optional<EngineSettings> &pending) const {
   if (settingsPath.empty())
     return;
-  auto persisted = settings;
-  if (pendingRestartSettings) {
-    persisted.renderer = pendingRestartSettings->renderer;
-    persisted.upscaling = pendingRestartSettings->upscaling;
-    persisted.renderScale = pendingRestartSettings->renderScale;
+  auto persisted = live;
+  if (pending) {
+    persisted.renderer = pending->renderer;
+    persisted.upscaling = pending->upscaling;
+    persisted.renderScale = pending->renderScale;
   }
   if (settingsWriterForTesting)
     settingsWriterForTesting(persisted);
@@ -623,6 +629,47 @@ void Engine::setPendingRestartSettings(const EngineSettings &value) {
       throw std::runtime_error(
           failure + "; persisted pending-settings rollback failed: " +
           rollback.what());
+    }
+    throw;
+  }
+}
+
+void Engine::applySettingsAndSetPendingRestart(const EngineSettings &live,
+                                               const EngineSettings &pending) {
+  pending.validate();
+  const auto previousSettings = settings;
+  const auto previousPending = pendingRestartSettings;
+  applySettings(live, false);
+  try {
+    setPendingRestartSettings(pending);
+  } catch (const std::exception &error) {
+    const std::string failure = error.what();
+    // setPendingRestartSettings restores the previous pending override, but
+    // its rollback write still sees the newly-applied live settings. Restore
+    // the old live state too, then persist the old live+pending composite.
+    pendingRestartSettings = previousPending;
+    std::string liveRollbackFailure;
+    try {
+      applySettings(previousSettings, false);
+    } catch (const std::exception &rollback) {
+      liveRollbackFailure = rollback.what();
+    }
+    std::string persistedRollbackFailure;
+    try {
+      // Use the captured snapshot even if the live SDL rollback itself failed
+      // before Engine::applySettings could restore its in-memory settings.
+      saveSettingsSnapshot(previousSettings, previousPending);
+    } catch (const std::exception &rollback) {
+      persistedRollbackFailure = rollback.what();
+    }
+    if (!liveRollbackFailure.empty() || !persistedRollbackFailure.empty()) {
+      auto message = failure;
+      if (!liveRollbackFailure.empty())
+        message += "; live settings rollback failed: " + liveRollbackFailure;
+      if (!persistedRollbackFailure.empty())
+        message += "; persisted live/pending rollback failed: " +
+                   persistedRollbackFailure;
+      throw std::runtime_error(message);
     }
     throw;
   }
@@ -664,21 +711,31 @@ void Engine::applySettingsAndClearPendingRestart(const EngineSettings &value) {
   } catch (const std::exception &error) {
     const std::string failure = error.what();
     pendingRestartSettings = previousPending;
+    std::string liveRollbackFailure;
     try {
       applySettings(previousSettings, false);
     } catch (const std::exception &rollback) {
-      throw std::runtime_error(failure +
-                               "; settings rollback failed: " + rollback.what());
+      liveRollbackFailure = rollback.what();
     }
+    std::string persistedRollbackFailure;
     try {
       // Atomic publication can succeed even when the final directory sync
       // reports uncertain durability. Rewrite the previous state after the
-      // in-memory rollback so a post-publish error cannot leave failed APPLY
-      // values as the next launch's settings.
-      saveSettings();
+      // attempted in-memory rollback so a post-publish error cannot leave
+      // failed APPLY values as the next launch's settings. Use the snapshot
+      // even if restoring the SDL window itself failed.
+      saveSettingsSnapshot(previousSettings, previousPending);
     } catch (const std::exception &rollback) {
-      throw std::runtime_error(
-          failure + "; persisted settings rollback failed: " + rollback.what());
+      persistedRollbackFailure = rollback.what();
+    }
+    if (!liveRollbackFailure.empty() || !persistedRollbackFailure.empty()) {
+      auto message = failure;
+      if (!liveRollbackFailure.empty())
+        message += "; settings rollback failed: " + liveRollbackFailure;
+      if (!persistedRollbackFailure.empty())
+        message += "; persisted settings rollback failed: " +
+                   persistedRollbackFailure;
+      throw std::runtime_error(message);
     }
     throw;
   }
