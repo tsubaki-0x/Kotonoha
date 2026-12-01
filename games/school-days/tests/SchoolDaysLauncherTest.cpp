@@ -1078,7 +1078,7 @@ int main(int argc, char **argv) {
                                  fixtures.string().c_str(), &routeError),
             std::string("DIST default route is not readable: ") +
                 routeError.message);
-    require(explicitRoute.routePath() == original.string() &&
+    require(fs::equivalent(explicitRoute.routePath(), original) &&
                 read(explicitRoute.routePath()) == read(defaultRoute),
             "Explicit launcher route selection did not select original KTRF");
     // This is also the path selected by --no-config in the public player;
