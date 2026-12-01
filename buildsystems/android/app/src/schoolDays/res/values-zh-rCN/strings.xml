@@ -121,4 +121,7 @@
     <string name="sd_discord_heading">Discord Rich Presence</string>
     <string name="sd_discord_toggle">启用 Rich Presence</string>
     <string name="sd_discord_description">在 Discord 应用中显示游戏动态，无需重新登录。</string>
+    <string name="sd_provision_title">准备游戏文件夹</string>
+    <string name="sd_provision_permission">请允许访问文件，以便 School Days HQ 创建 Download/SchoolDaysHQ 并安装随附的路线、字幕和翻译。现有文件将保留。授权后，请将原版 Packs 文件夹放在此处。</string>
+    <string name="sd_provision_grant">允许访问</string>
 </resources>

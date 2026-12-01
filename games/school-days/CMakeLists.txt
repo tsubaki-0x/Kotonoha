@@ -128,30 +128,41 @@ if(WIN32 AND NOT ANDROID AND KOTONOHA_DISTRIBUTION_BUILD)
     set_target_properties(SchoolDays PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
-# The Windows executable uses the black-and-white icon supplied specifically
-# for School Days HQ. Only register the resource once the approved artwork has
-# been converted to an .ico; a missing icon must not break existing L4 builds.
+# A private build may use an icon extracted from the player's own retail EXE.
+# Keep the existing fork artwork as the fallback for ordinary source builds.
 if(WIN32 AND NOT ANDROID)
-    set(SCHOOL_DAYS_WINDOWS_ICON
-        "${CMAKE_CURRENT_SOURCE_DIR}/windows/SchoolDays.ico")
-    if(NOT EXISTS "${SCHOOL_DAYS_WINDOWS_ICON}")
-        get_filename_component(_school_days_repo_root
-            "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-        if(EXISTS "${_school_days_repo_root}/assets/SchoolDays.ico")
-            set(SCHOOL_DAYS_WINDOWS_ICON
-                "${_school_days_repo_root}/assets/SchoolDays.ico")
+    set(KOTONOHA_SCHOOL_DAYS_WINDOWS_ICON_SOURCE "" CACHE FILEPATH
+        "Private School Days Windows .ico override")
+    if(KOTONOHA_SCHOOL_DAYS_WINDOWS_ICON_SOURCE)
+        set(SCHOOL_DAYS_WINDOWS_ICON "${KOTONOHA_SCHOOL_DAYS_WINDOWS_ICON_SOURCE}")
+        if(NOT EXISTS "${SCHOOL_DAYS_WINDOWS_ICON}" OR IS_DIRECTORY "${SCHOOL_DAYS_WINDOWS_ICON}")
+            message(FATAL_ERROR "School Days Windows icon override missing: ${SCHOOL_DAYS_WINDOWS_ICON}")
+        endif()
+    else()
+        set(SCHOOL_DAYS_WINDOWS_ICON
+            "${CMAKE_CURRENT_SOURCE_DIR}/windows/SchoolDays.ico")
+        if(NOT EXISTS "${SCHOOL_DAYS_WINDOWS_ICON}")
+            get_filename_component(_school_days_repo_root
+                "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+            if(EXISTS "${_school_days_repo_root}/assets/SchoolDays.ico")
+                set(SCHOOL_DAYS_WINDOWS_ICON
+                    "${_school_days_repo_root}/assets/SchoolDays.ico")
+            endif()
         endif()
     endif()
     if(EXISTS "${SCHOOL_DAYS_WINDOWS_ICON}")
-        get_filename_component(_school_days_icon_dir
-            "${SCHOOL_DAYS_WINDOWS_ICON}" DIRECTORY)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-            "${SCHOOL_DAYS_WINDOWS_ICON}")
         enable_language(RC)
+        set(_school_days_icon_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/windows-icon")
+        configure_file("${SCHOOL_DAYS_WINDOWS_ICON}"
+            "${_school_days_icon_dir}/SchoolDays.ico" COPYONLY)
+        file(TO_CMAKE_PATH "${_school_days_icon_dir}/SchoolDays.ico"
+            SCHOOL_DAYS_WINDOWS_ICON_RESOURCE)
         set(SCHOOL_DAYS_WINDOWS_RC
-            "${CMAKE_CURRENT_SOURCE_DIR}/windows/SchoolDays.rc")
+            "${_school_days_icon_dir}/SchoolDays.rc")
+        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/windows/SchoolDays.rc"
+            "${SCHOOL_DAYS_WINDOWS_RC}" @ONLY)
         set_source_files_properties("${SCHOOL_DAYS_WINDOWS_RC}" PROPERTIES
-            INCLUDE_DIRECTORIES "${_school_days_icon_dir}")
+            OBJECT_DEPENDS "${SCHOOL_DAYS_WINDOWS_ICON_RESOURCE}")
         target_sources(SchoolDays PRIVATE "${SCHOOL_DAYS_WINDOWS_RC}")
     else()
         message(STATUS "School Days Windows icon pending: ${SCHOOL_DAYS_WINDOWS_ICON}")

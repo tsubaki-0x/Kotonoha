@@ -78,6 +78,9 @@ def schoolDaysRuntimeAssetsSource = providers.gradleProperty('schoolDaysRuntimeA
 def schoolDaysRequireEmbeddedAssets = providers.gradleProperty('schoolDaysRequireEmbeddedAssets')
   .orElse('false').get().toBoolean()
 def schoolDaysEmbeddedAssets = !schoolDaysRuntimeAssetsSource.isEmpty()
+// Explicit private input, outside the checkout. Never silently package translations.
+def schoolDaysProvisioningSource = providers.gradleProperty('schoolDaysProvisioningSource')
+  .orElse('').get()
 
 def rawAbis = providers.gradleProperty('abis')
   .orElse('arm64-v8a,armeabi-v7a,x86_64').get().split(',').toList()
@@ -171,6 +174,7 @@ android {
         if (flavor == 'schoolDays') minSdk 30
         buildConfigField 'boolean', 'HAS_DISCORD_RPC', (flavor == 'schoolDays' && discordAar != null).toString()
         buildConfigField 'boolean', 'SCHOOL_DAYS_EMBEDDED_ASSETS', (flavor == 'schoolDays' && schoolDaysEmbeddedAssets).toString()
+        buildConfigField 'boolean', 'SCHOOL_DAYS_PROVISIONING', (flavor == 'schoolDays' && !schoolDaysProvisioningSource.isEmpty()).toString()
         applicationId game[2]
         manifestPlaceholders.appName = game[3]
         buildConfigField 'String', 'NATIVE_TARGET', "\"${game[1]}\""
@@ -305,7 +309,9 @@ if (discordAar != null) {
   }
 }
 
-def schoolDaysIconSource = new File(engineRoot, 'assets/SchoolDays.ico')
+def schoolDaysIconOverride = providers.gradleProperty('schoolDaysIconSource').orNull
+def schoolDaysIconSource = schoolDaysIconOverride ? file(schoolDaysIconOverride) :
+  new File(engineRoot, 'assets/SchoolDays.ico')
 def schoolDaysIconsOut = layout.buildDirectory.dir('generated/res/schoolDaysIcons')
 
 def generateSchoolDaysLauncherIcons = tasks.register('generateSchoolDaysLauncherIcons') {
@@ -316,6 +322,10 @@ def generateSchoolDaysLauncherIcons = tasks.register('generateSchoolDaysLauncher
     if (!schoolDaysIconSource.isFile()) {
       throw new GradleException("Missing Windows icon source: ${schoolDaysIconSource}")
     }
+    BufferedImage src
+    if (schoolDaysIconSource.name.toLowerCase(Locale.ROOT).endsWith('.png')) {
+      src = ImageIO.read(schoolDaysIconSource)
+    } else {
     byte[] icoBytes = schoolDaysIconSource.bytes
     ByteBuffer hdr = ByteBuffer.wrap(icoBytes).order(ByteOrder.LITTLE_ENDIAN)
     int count = hdr.getShort(4) & 0xFFFF
@@ -342,7 +352,8 @@ def generateSchoolDaysLauncherIcons = tasks.register('generateSchoolDaysLauncher
     if (bestDim <= 0) {
       throw new GradleException("No PNG entry found in ${schoolDaysIconSource}")
     }
-    BufferedImage src = ImageIO.read(new ByteArrayInputStream(icoBytes, bestOff, bestLen))
+    src = ImageIO.read(new ByteArrayInputStream(icoBytes, bestOff, bestLen))
+    }
     if (src == null) {
       throw new GradleException("Failed to decode PNG from ${schoolDaysIconSource}")
     }
@@ -445,6 +456,22 @@ android.applicationVariants.all { variant ->
   def stageSchoolDaysLauncherArt = variant.flavorName == 'schoolDays' && !nativeSchoolDaysAssets &&
     project.findProperty('includeLauncherArt')?.toString() != 'false' &&
     schoolDaysLauncherArt.isFile()
+  def provisionSchoolDays = variant.flavorName == 'schoolDays' &&
+    variant.buildType.name == 'dist' && !schoolDaysProvisioningSource.isEmpty()
+  def provisioningFiles = [
+    'game-assets/school-days-hq.ktnroute', 'game-assets/styles.ass',
+    'game-assets/forced_subtitles/**/*.ass',
+    'translations/jsons/en.json', 'translations/jsons/en-lxh.json',
+    'translations/jsons/pt-BR.json', 'translations/jsons/pt-BR-lxh.json',
+    'translations/jsons/es.json', 'translations/jsons/es-lxh.json',
+    'translations/jsons/ru.json', 'translations/jsons/ru-lxh.json',
+    'translations/jsons/zh-CN.json', 'translations/jsons/zh-CN-lxh.json',
+    'translations/scripts/en-lxh.GPK', 'translations/scripts/pt-BR-lxh.GPK',
+    'translations/scripts/es-lxh.GPK', 'translations/scripts/ru-lxh.GPK',
+    'translations/scripts/zh-CN-lxh.GPK', 'translations/scripts/Script - Brazilian.GPK',
+    'translations/scripts/Script - Spanish.GPK', 'translations/scripts/Script - Russian.GPK',
+    'translations/scripts/Script - chinese-compatible.GPK'
+  ]
 
   def assets = tasks.register("stage${taskSuffix}Assets", Sync) {
     dependsOn generateBranding
@@ -507,12 +534,30 @@ android.applicationVariants.all { variant ->
         into 'game-assets'
       }
     }
+    if (provisionSchoolDays) {
+      from(file(schoolDaysProvisioningSource)) {
+        include provisioningFiles
+        into 'school-days-provisioning'
+      }
+    }
 
     into staged
 
     doFirst {
       if (includeThisGame && !gameAssets.isDirectory()) {
         throw new GradleException("Game asset source directory is missing: ${gameAssets}")
+      }
+      if (provisionSchoolDays) {
+        File source = file(schoolDaysProvisioningSource)
+        provisioningFiles.findAll { !it.contains('*') }.each { relative ->
+          File input = new File(source, relative)
+          if (!input.isFile() || input.length() == 0) {
+            throw new GradleException("Missing School Days provisioning asset: ${input}")
+          }
+        }
+        if (fileTree(source).matching { include 'game-assets/forced_subtitles/**/*.ass' }.isEmpty()) {
+          throw new GradleException('School Days provisioning requires forced subtitles')
+        }
       }
     }
 

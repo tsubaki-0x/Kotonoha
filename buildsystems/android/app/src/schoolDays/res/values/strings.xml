@@ -121,4 +121,7 @@
     <string name="sd_discord_heading">Discord Rich Presence</string>
     <string name="sd_discord_toggle">Enable Rich Presence</string>
     <string name="sd_discord_description">Share your game activity with the Discord app. No account login is required.</string>
+    <string name="sd_provision_title">Prepare game folder</string>
+    <string name="sd_provision_permission">Allow access to files so School Days HQ can create Download/SchoolDaysHQ and install the included routes, subtitles and translations. Existing files are kept. After granting access, put the original Packs folder there.</string>
+    <string name="sd_provision_grant">Allow access</string>
 </resources>

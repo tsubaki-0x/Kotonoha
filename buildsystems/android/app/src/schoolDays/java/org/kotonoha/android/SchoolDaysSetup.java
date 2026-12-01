@@ -12,6 +12,9 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.Settings;
+import android.util.Log;
 import android.view.Display;
 import android.view.View;
 import android.widget.AdapterView;
@@ -212,7 +215,8 @@ public final class SchoolDaysSetup extends Activity {
         }
         setContentView(R.layout.school_days_setup);
 
-        source = new DocumentTree(this);
+        source = new DocumentTree(this, SchoolDaysProvisioning.enabled()
+                ? SchoolDaysProvisioning.root() : null);
         configStore = new SchoolDaysConfigStore(this);
         notice = new StartupNotice(findViewById(R.id.status));
 
@@ -422,6 +426,9 @@ public final class SchoolDaysSetup extends Activity {
         findViewById(R.id.pick).setOnClickListener(v -> launchPicker());
         findViewById(R.id.retry).setOnClickListener(v -> {
             gameFailed = false;
+            if (SchoolDaysProvisioning.enabled() && !Environment.isExternalStorageManager()) {
+                requestProvisioningAccess();
+            }
             refresh();
         });
         findViewById(R.id.forget).setOnClickListener(v -> {
@@ -810,7 +817,7 @@ public final class SchoolDaysSetup extends Activity {
                 return;
             }
             launchFolder();
-        } else if (privateReady && source.selected() == null) {
+        } else if (privateReady && source.activeTree() == null) {
             titleBgm.stop();
             gameFailed = false;
             startActivityForResult(new Intent(this, BootstrapActivity.class), PLAY);
@@ -822,10 +829,36 @@ public final class SchoolDaysSetup extends Activity {
 
     private void launchPicker() {
         try {
-            startActivityForResult(DocumentTree.picker(), PICK_FOLDER);
+            Intent picker = DocumentTree.picker();
+            if (SchoolDaysProvisioning.enabled()) {
+                picker.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                        Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FSchoolDaysHQ"));
+            }
+            startActivityForResult(picker, PICK_FOLDER);
         } catch (ActivityNotFoundException e) {
             notice.show(getText(R.string.sd_picker_error));
         }
+    }
+
+    private void requestProvisioningAccess() {
+        if (!SchoolDaysProvisioning.enabled() || Environment.isExternalStorageManager()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.sd_provision_title)
+                .setMessage(R.string.sd_provision_permission)
+                .setPositiveButton(R.string.sd_provision_grant, (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (ActivityNotFoundException error) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                        } catch (ActivityNotFoundException unavailable) {
+                            notice.show(getText(R.string.sd_denied));
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private int failureMessage() {
@@ -926,7 +959,7 @@ public final class SchoolDaysSetup extends Activity {
 
     private void launchFolder() {
         final SchoolDaysFolder selected = folder;
-        final Uri tree = source.selected();
+        final Uri tree = source.activeTree();
         final String selection = savedLanguageSelection;
         final boolean launchLxh = effectiveLxh(savedConfig, selection);
         final int token = generation;
@@ -985,6 +1018,11 @@ public final class SchoolDaysSetup extends Activity {
             syncUiFromDraft();
         }
         refresh();
+        if (SchoolDaysProvisioning.enabled() && !Environment.isExternalStorageManager()
+                && !getPreferences(MODE_PRIVATE).getBoolean("provisioningPermissionExplained", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("provisioningPermissionExplained", true).apply();
+            requestProvisioningAccess();
+        }
     }
 
     @Override
@@ -1051,12 +1089,23 @@ public final class SchoolDaysSetup extends Activity {
         TextView filesSummary = findViewById(R.id.files_summary);
         filesSummary.setText("");
 
-        Uri tree = source.selected();
+        Uri tree = source.activeTree();
         findViewById(R.id.pick_home).setVisibility(tree == null ? View.VISIBLE : View.GONE);
-        findViewById(R.id.forget).setVisibility(tree != null ? View.VISIBLE : View.GONE);
+        findViewById(R.id.forget).setVisibility(source.selected() != null ? View.VISIBLE : View.GONE);
         notice.show(getText(tree == null ? R.string.sd_missing : R.string.sd_checking));
 
         scan = worker.submit(() -> {
+            try {
+                SchoolDaysProvisioning.install(getAssets());
+            } catch (IOException | RuntimeException error) {
+                Log.w("SchoolDaysSetup", "Cannot prepare default download folder", error);
+                if (source.selected() == null && tree != null) {
+                    runOnUiThread(() -> {
+                        if (token == generation) notice.show(getText(R.string.sd_unreadable));
+                    });
+                    return;
+                }
+            }
             if (tree == null) {
                 boolean ready = SchoolDaysFolder.hasPrivateInstallation(getDataDir());
                 runOnUiThread(() -> {

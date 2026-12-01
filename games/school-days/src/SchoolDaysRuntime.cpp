@@ -1202,11 +1202,17 @@ void Runtime::initGlobal(Kotonoha::Engine &) {
 }
 
 void Runtime::initSplash(Kotonoha::Engine &owner) {
-  // Same order as the original port: engine SPLASH.PNG, then the retail logo.
+  logoSplash->restart();
+#if defined(KOTONOHA_DISTRIBUTION_BUILD)
+  // Player builds start with the original game's logo.
+  (void)owner;
+  AddScene(logoSplash.get(), Kotonoha::GameState::Splash);
+#else
+  // Developer builds show the engine presentation before the retail logo.
   if (!engineSplash) engineSplash = std::make_unique<Kotonoha::SplashScreen>(owner, splashPictures());
   else engineSplash->restart();
-  logoSplash->restart();
   AddScene(engineSplash.get(), Kotonoha::GameState::Splash);
+#endif
 }
 
 void Runtime::initMenu(Kotonoha::Engine &) { openTitle(); }

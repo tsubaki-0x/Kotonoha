@@ -29,7 +29,9 @@ public final class BootstrapActivity extends Activity {
         logo.setImageResource(R.drawable.kotonoha_splash_mark);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int size = (int)(168 * getResources().getDisplayMetrics().density);
-        splash.addView(logo, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        if (!(BuildConfig.IS_DISTRIBUTION_BUILD && BuildConfig.NATIVE_TARGET.equals("SchoolDays"))) {
+            splash.addView(logo, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        }
         TextView status = new TextView(this);
         status.setTextColor(Color.WHITE);
         status.setText("Preparing game assets...");
