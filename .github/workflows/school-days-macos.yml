@@ -101,7 +101,7 @@ jobs:
           KotonohaPendingRestartTests
           SchoolDaysGpkLanguageProfileTest SchoolDaysTranslationLayoutTest
           SchoolDaysLauncherTest SchoolDaysDisplayPolicyTest
-          SchoolDaysConfigMenuDisplayTest
+          SchoolDaysConfigMenuDisplayTest SchoolDaysOverlaySelectionTest
       - name: Verify native architecture and linked graphics frameworks
         shell: bash
         run: |
@@ -129,7 +129,7 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: >-
           ctest --test-dir build-school-days
-          -R '^(Kotonoha[.](CommandLine|UpscalerPolicy|BundleLayout[.]SchoolDays|Directories|PendingRestart)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss)|SchoolDays(LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
+          -R '^(Kotonoha[.](CommandLine|UpscalerPolicy|BundleLayout[.]SchoolDays|Directories|PendingRestart)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss|OverlaySelection)|SchoolDays(LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
           --output-on-failure --no-tests=error
       - name: Package signed native application
         shell: bash

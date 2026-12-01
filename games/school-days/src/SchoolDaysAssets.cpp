@@ -81,6 +81,9 @@ std::string SelectDisplayOptionsOverlay(const std::string &requested,
 #if defined(_WIN32) && !defined(__ANDROID__)
   if (const char *base = SDL_GetBasePath(); base && *base)
     executableRoot = base;
+#elif defined(__APPLE__)
+  if (const char *base = SDL_GetBasePath(); base && *base)
+    executableRoot = OverlaySelection::InstallationRootFromExecutableBase(base);
 #endif
   return OverlaySelection::Select(executableRoot, requested,
                                   allowAutomaticOverlay).string();
