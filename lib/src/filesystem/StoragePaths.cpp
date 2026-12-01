@@ -247,6 +247,19 @@ DirectoryLayout directoryLayout(const StorageLocations &locations,
   case StoragePlatform::Desktop:
   default: {
     addGame(locations.resources, true);
+    // Finder launches a macOS application bundle with an unrelated working
+    // directory. Keep user-supplied data beside the signed .app, never inside
+    // Contents/Resources. Recognize the exact bundle layout rather than CWD.
+    const auto contents = locations.resources.parent_path();
+    const auto bundle = contents.parent_path();
+    if (locations.resources.filename() == "Resources" &&
+        contents.filename() == "Contents" && bundle.extension() == ".app") {
+      const auto installation = bundle.parent_path();
+      if (!installation.empty()) {
+        addGame(installation, false);
+        addDirectory(result.engineAssets, installation / "assets");
+      }
+    }
     if (!locations.workingDirectory.empty()) {
       addDirectory(result.engineAssets, locations.workingDirectory / "assets");
       addGame(locations.workingDirectory, true);

@@ -58,6 +58,12 @@ add_executable(KotonohaDirectoryTests DirectoryTests.cpp)
 target_link_libraries(KotonohaDirectoryTests PRIVATE KotonohaEngine)
 add_test(NAME Kotonoha.Directories COMMAND KotonohaDirectoryTests)
 
+add_executable(KotonohaPendingRestartTests PendingRestartTests.cpp)
+target_link_libraries(KotonohaPendingRestartTests PRIVATE KotonohaEngine)
+add_test(NAME Kotonoha.PendingRestart COMMAND KotonohaPendingRestartTests)
+set_tests_properties(Kotonoha.PendingRestart PROPERTIES
+    ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+
 # General filesystem access: cross-platform layout, providers, overlays, saves.
 # Synthetic game-source layout checks: case-insensitive VFS lookups and
 # matching archive groups without requiring commercial game data.

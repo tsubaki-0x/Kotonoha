@@ -310,10 +310,10 @@ class Runtime final : public Kotonoha::Runtime {
   // uncommitted edits; live controls persist immediately.
   Kotonoha::EngineSettings desktopDisplayDraft;
   bool desktopDisplayDraftActive = false;
-  // Renderer changes selected while running Direct3D are persisted for restart.
+  // Renderer changes selected while running are persisted for restart.
   std::optional<Kotonoha::EngineSettings> desktopPendingRendererRestart;
   enum class DesktopDisplayPopup : uint8_t {
-    None, Resolution, Upscaler, Shader, GlslPath
+    None, Resolution, Upscaler, Shader, GlslPath, Renderer
   };
   DesktopDisplayPopup desktopDisplayPopup = DesktopDisplayPopup::None;
   int desktopDisplayPopupHover = -1;

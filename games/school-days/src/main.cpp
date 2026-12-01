@@ -19,6 +19,7 @@
 #include <Kotonoha/routing/SchoolDaysGpkLanguageProfile.hpp>
 #include <Kotonoha/routing/SchoolDaysLxhPreference.hpp>
 #include <Kotonoha/routing/SchoolDaysTranslationCoverage.hpp>
+#include <Kotonoha/routing/SchoolDaysUpscalingPolicy.hpp>
 #ifdef __ANDROID__
 #include <Kotonoha/mobile/DocumentMount.hpp>
 #endif
@@ -297,7 +298,7 @@ struct App {
 #endif
     const std::filesystem::path lxhPrefRoot =
         documents.empty()
-#if defined(__ANDROID__) || defined(ANDROID)
+#if defined(__ANDROID__) || defined(ANDROID) || defined(SDL_PLATFORM_MACOS)
             ? Kotonoha::preferredDocumentsDirectory("school-days")
 #else
             ? (!options.settingsPath.empty()
@@ -468,6 +469,8 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
     app->options.settings.upscaling.backend = Kotonoha::UpscaleBackend::Auto;
     app->options.settings.upscaling.preset = Kotonoha::UpscalePreset::ArtCNN;
     app->options.settings.upscaling.factor = 1.5f;
+#elif defined(SDL_PLATFORM_MACOS)
+    Kotonoha::SchoolDaysUpscalingPolicy::MacDefaults(app->options.settings);
 #elif defined(__ANDROID__) || defined(ANDROID)
     // The physical display mode is selected separately by the Display panel.
     app->options.rendererOverride = "opengles2";
@@ -669,7 +672,7 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
           settings, directory, app->route);
       app->launcher->setRetailConfigRoot(
           app->documents.empty()
-#if defined(__ANDROID__) || defined(ANDROID)
+#if defined(__ANDROID__) || defined(ANDROID) || defined(SDL_PLATFORM_MACOS)
               ? Kotonoha::preferredDocumentsDirectory("school-days")
 #else
               ? Kotonoha::resourceDirectory()

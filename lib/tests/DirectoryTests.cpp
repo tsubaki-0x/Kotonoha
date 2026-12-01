@@ -61,6 +61,9 @@ void layouts(const fs::path &root) {
             "Bundle engine assets take precedence over the working directory");
     require(layout.gameAssets.front() == locations.resources / "game-assets",
             "Bundle game assets have their own root");
+    require(contains(layout.gameAssets, root / "game-assets") &&
+                contains(layout.engineAssets, root / "assets"),
+            "Signed desktop bundles discover external sibling assets without CWD");
     require(directoryLayout(locations).saves == layout.saves,
             "An omitted source-game slug does not change save identity");
     require(contains(layout.gameAssets,

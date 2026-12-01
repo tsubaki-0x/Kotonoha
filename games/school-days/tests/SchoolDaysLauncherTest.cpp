@@ -188,6 +188,39 @@ int main(int argc, char **argv) {
       values.upscaling.backend = Backend::None;
       require(!Policy::UsesShaders(values),
               "Disabled backend must not advertise shader effects");
+      Policy::MacDefaults(values);
+      require(values.renderer == "metal" &&
+                  values.upscaling.backend == Backend::Auto &&
+                  values.renderScale < 1.0f && values.upscaling.factor > 1.0f,
+              "macOS defaults must make MetalFX possible on supported hardware");
+      values.renderScale = 1.0f;
+      values.upscaling.factor = 1.0f;
+      Policy::SelectMacBackend(values, Backend::MetalFX);
+      require(values.renderer == "metal" &&
+                  values.upscaling.backend == Backend::MetalFX &&
+                  values.renderScale < 1.0f && values.upscaling.factor > 1.0f,
+              "Explicit MetalFX must select Metal with meaningful scaling");
+      values.upscaling.factor = 1.0f;
+      require(!values.upscaling.enabled(),
+              "MetalFX factor 1.0 must disable whole-frame upscaling");
+      values.upscaling.factor = 2.0f;
+      values.renderScale = 0.5f;
+      Policy::SelectMacBackend(values, Backend::MetalFX);
+      require(values.renderScale == 0.5f && values.upscaling.factor == 2.0f,
+              "MetalFX changed existing non-native player scaling");
+      Policy::SelectRenderer(values, "software");
+      require(values.renderer == "software" &&
+                  values.upscaling.backend == Backend::Auto &&
+                  !Policy::IncompatibleMetalFXSelection(values),
+              "Software renderer retained incompatible MetalFX");
+      Policy::SelectMacBackend(values, Backend::MPV);
+      require(values.renderer == "opengl" &&
+                  values.upscaling.backend == Backend::MPV,
+              "Explicit MPV did not select OpenGL");
+      Policy::SelectMacBackend(values, Backend::MetalFX);
+      Policy::SelectPreset(values, Preset::ArtCNN);
+      require(values.renderer == "opengl" && Policy::UsesShaders(values),
+              "Shader selection did not replace MetalFX with OpenGL/MPV");
     }
     require(!SchoolDays::Launcher::statusNoticeExpired(1000, 5999) &&
                 SchoolDays::Launcher::statusNoticeExpired(1000, 6000) &&

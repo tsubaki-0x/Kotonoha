@@ -16,7 +16,9 @@
 #include <Kotonoha/media/AudioMixer.hpp>
 #include <Kotonoha/parsers/AssStyle.hpp>
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -57,6 +59,9 @@ struct EngineOptions {
   std::string dumpTranslationPath;
   // Asset source; defaults to plain files relative to the working directory.
   std::shared_ptr<AssetProvider> assets;
+  // Optional persistence seam for deterministic settings-transaction tests.
+  // Normal game launches leave this empty and use EngineSettings::save.
+  std::function<void(const EngineSettings &)> settingsWriterForTesting;
 };
 
 class Engine {
@@ -69,12 +74,19 @@ private:
   RendererPtr renderer;
   TexturePtr novelTarget;
   int novelTargetWidth = 0, novelTargetHeight = 0;
+#if defined(__APPLE__)
+  TexturePtr metalFXTarget;
+  int metalFXTargetWidth = 0, metalFXTargetHeight = 0;
+  Uint64 metalFXRetryAt = 0;
+#endif
   VisualTransition visualTransition;
   // Declared after the renderer so cached textures are released first.
   std::shared_ptr<AssetProvider> assets;
   std::unique_ptr<Upscaling> upscaler;
   EngineSettings settings;
+  std::optional<EngineSettings> pendingRestartSettings;
   std::string settingsPath;
+  std::function<void(const EngineSettings &)> settingsWriterForTesting;
   bool settingsLoadedFromDisk = false;
   std::optional<AssStyle> subtitleStyle;
   std::unique_ptr<SettingsMenu> settingsMenu;
@@ -198,6 +210,13 @@ public:
   bool HasStoredSettings() const { return settingsLoadedFromDisk; }
   const std::optional<AssStyle> &GetSubtitleStyle() const { return subtitleStyle; }
   void applySettings(const EngineSettings &value, bool persist = true);
+  void setPendingRestartSettings(const EngineSettings &value);
+  void clearPendingRestartSettings();
+  // Apply live settings and remove any deferred renderer/upscaler choice in
+  // one persistence transaction. If saving fails, live and pending state are
+  // restored and the previous persisted state is rewritten; a second write
+  // failure is reported because durability is then uncertain.
+  void applySettingsAndClearPendingRestart(const EngineSettings &value);
   void saveSettings() const;
   void openSettings();
   SettingsMenu &GetSettingsMenu() { return *settingsMenu; }

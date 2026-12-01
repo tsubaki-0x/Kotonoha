@@ -44,7 +44,7 @@
         },
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/vcpkg-overlays/triplets",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/vcpkg-overlays/ports",
-        "VCPKG_MANIFEST_FEATURES": "sdl-vcpkg;imgui-vcpkg",
+        "VCPKG_MANIFEST_FEATURES": "sdl-vcpkg",
         "KOTONOHA_SDL_PROVIDER": "VCPKG",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0"
       }

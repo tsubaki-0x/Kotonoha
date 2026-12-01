@@ -39,6 +39,39 @@ void backendPolicy() {
           "Auto is resolved to a concrete backend before drawing");
 }
 
+void metalFXOutputSizing() {
+  const SDL_Point disabled =
+      CalculateMetalFXOutputSize(960, 540, 1920.0f, 1080.0f, 1.0f, 1.0f);
+  require(disabled.x == 0 && disabled.y == 0,
+          "Factor 1.0 must not allocate a MetalFX output target");
+
+  const SDL_Point factorLimited =
+      CalculateMetalFXOutputSize(960, 540, 1920.0f, 1080.0f, 1.0f, 1.5f);
+  require(factorLimited.x == 1440 && factorLimited.y == 810,
+          "MetalFX output must respect the configured factor on both axes");
+
+  const SDL_Point fractionalFactor =
+      CalculateMetalFXOutputSize(959, 539, 1920.0f, 1080.0f, 1.0f, 1.5f);
+  require(fractionalFactor.x == 1438 && fractionalFactor.y == 808,
+          "Fractional factor caps must round down without exceeding the requested scale");
+
+  const SDL_Point presentationLimited =
+      CalculateMetalFXOutputSize(1440, 810, 1920.0f, 1080.0f, 1.0f, 1.5f);
+  require(presentationLimited.x == 1920 && presentationLimited.y == 1080,
+          "MetalFX output must not exceed the physical presentation");
+
+  const SDL_Point heightLimited =
+      CalculateMetalFXOutputSize(1440, 810, 1920.0f, 1080.0f, 0.9f, 1.5f);
+  require(heightLimited.x == 1920 && heightLimited.y == 972 &&
+              heightLimited.x % 1440 != 0 && heightLimited.y % 810 != 0,
+          "MetalFX must honor heightScale and allow non-integer per-axis scale ratios");
+
+  const SDL_Point noVerticalEnlargement =
+      CalculateMetalFXOutputSize(1440, 810, 1920.0f, 1080.0f, 0.75f, 1.5f);
+  require(noVerticalEnlargement.x == 0 && noVerticalEnlargement.y == 0,
+          "MetalFX must be skipped when the physical height cap cannot enlarge the source");
+}
+
 void drawPolicy() {
 #if KOTONOHA_ENABLE_UPSCALER
   SurfacePtr surface(SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32));
@@ -93,6 +126,7 @@ void drawPolicy() {
 int main() {
   try {
     backendPolicy();
+    metalFXOutputSizing();
     drawPolicy();
     std::cout
         << "Upscaler per-texture policy and whole-frame fallback passed\n";

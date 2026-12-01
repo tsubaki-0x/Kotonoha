@@ -246,6 +246,12 @@ constexpr float kDesktopPopupWidth = 510.0f;
 constexpr float kDesktopPopupRow = 29.0f;
 constexpr int kDesktopPopupRows = 9;
 
+#if defined(SDL_PLATFORM_MACOS)
+SDL_FRect MacRendererButton(const DesktopDisplayCanvas &canvas) {
+  return canvas.map(24.0f, 380.0f, 403.0f, 31.0f);
+}
+#endif
+
 std::string DisplayClipText(const std::string &value, size_t maxChars) {
   if (value.size() <= maxChars) return value;
   return "..." + value.substr(value.size() - maxChars + 3u);
@@ -4178,9 +4184,18 @@ void Runtime::discardDesktopDisplayDraft() {
 void Runtime::resetDesktopDisplayDraft() {
   discardDesktopDisplayDraft();
   if (!engine) return;
+#if defined(SDL_PLATFORM_MACOS)
+  desktopDisplayDraft = engine->GetSettings();
+  if (desktopPendingRendererRestart) {
+    desktopDisplayDraft.renderer = desktopPendingRendererRestart->renderer;
+    desktopDisplayDraft.upscaling = desktopPendingRendererRestart->upscaling;
+    desktopDisplayDraft.renderScale = desktopPendingRendererRestart->renderScale;
+  }
+#else
   desktopDisplayDraft = desktopPendingRendererRestart
                             ? *desktopPendingRendererRestart
                             : engine->GetSettings();
+#endif
 #if defined(__ANDROID__) || defined(ANDROID)
   androidDisplayModesCache = AndroidDisplayModesUnique();
 #endif
@@ -4353,14 +4368,19 @@ void Runtime::activateDesktopDisplayControl(int control) {
     break;
   case 21:
     try {
-#if !defined(__ANDROID__) && !defined(ANDROID)
+#if defined(SDL_PLATFORM_MACOS)
+      const bool deferRenderer =
+          draft.renderer != engine->GetSettings().renderer;
+      if (deferRenderer && physicalSettingsPath.empty())
+        throw std::runtime_error("Cannot persist renderer restart without settings path");
+#elif !defined(__ANDROID__) && !defined(ANDROID)
       if (draft.renderer != engine->GetSettings().renderer &&
           Kotonoha::SchoolDaysUpscalingPolicy::IsOpenGLRenderer(draft.renderer)) {
         // SDL renderers cannot be changed while the game is running. Save the
         // complete OpenGL/MPV choice for the next launch without calling the
         // engine's live applySettings (which explicitly rejects this switch).
         if (physicalSettingsPath.empty())
-          throw std::runtime_error("Cannot persist OpenGL restart without settings path");
+          throw std::runtime_error("Cannot persist renderer restart without settings path");
         draft.validate();
         std::string shaderError;
         if (!SchoolDays::Launcher::persistShaderPaths(
@@ -4397,7 +4417,31 @@ void Runtime::activateDesktopDisplayControl(int control) {
         throw std::runtime_error(std::string("Restore window: ") + SDL_GetError());
 #endif
       try {
+#if defined(SDL_PLATFORM_MACOS)
+        if (deferRenderer) {
+          // Keep resolution, window mode, VSync and other independent settings
+          // live while the selected renderer and its upscaling wait for restart.
+          const auto previous = engine->GetSettings();
+          auto live = draft;
+          live.renderer = previous.renderer;
+          live.upscaling = previous.upscaling;
+          live.renderScale = previous.renderScale;
+          draft.validate();
+          engine->applySettings(live, false);
+          try {
+            engine->setPendingRestartSettings(draft);
+          } catch (...) {
+            engine->applySettings(previous, false);
+            throw;
+          }
+          desktopPendingRendererRestart = draft;
+        } else {
+          engine->applySettingsAndClearPendingRestart(draft);
+          desktopPendingRendererRestart.reset();
+        }
+#else
         engine->applySettings(draft); // validates, applies, and persists settings
+#endif
       } catch (...) {
 #if defined(_WIN32)
         if (restoreForSize) SDL_MaximizeWindow(&engine->GetWindow());
@@ -4429,10 +4473,17 @@ void Runtime::activateDesktopDisplayControl(int control) {
       const bool shaderPathsSaved = physicalSettingsPath.empty() ||
           SchoolDays::Launcher::persistShaderPaths(
               physicalSettingsPath, draft.upscaling.shaderFiles, &shaderError);
+#if !defined(SDL_PLATFORM_MACOS)
       desktopPendingRendererRestart.reset();
+#endif
       resetDesktopDisplayDraft();
       if (shaderPathsSaved)
+#if defined(SDL_PLATFORM_MACOS)
+        setStatus(deferRenderer ? "Renderer saved. Restart game to activate."
+                                : "Display Options applied and saved");
+#else
         setStatus("Display Options applied and saved");
+#endif
       else
         setStatus("Display applied but external GLSL path was not saved: " +
                   shaderError);
@@ -4521,9 +4572,17 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
   std::string backendLabel =
       Kotonoha::UpscaleBackendName(draft.upscaling.backend);
   if (draft.upscaling.backend == Kotonoha::UpscaleBackend::Auto) {
+#if defined(SDL_PLATFORM_MACOS)
+    if (draft.renderer != engine->GetSettings().renderer)
+      backendLabel += " (after restart)";
+    else {
+#endif
     backendLabel += " -> ";
     backendLabel += Kotonoha::UpscaleBackendName(
         engine->GetUpscaler().resolve(draft.upscaling.backend));
+#if defined(SDL_PLATFORM_MACOS)
+    }
+#endif
   }
   draw(backendLabel, 254.0f, 215.0f, 488.0f);
   draw(draft.upscaling.shaderFiles.empty()
@@ -4532,6 +4591,32 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
        254.0f, 248.0f, 488.0f);
   // y=317..344 contains the seven scale chips. Keep diagnostics in the free
   // 345..379 band, never draw text over the player's buttons.
+#if defined(SDL_PLATFORM_MACOS)
+  const char *activeRenderer = SDL_GetRendererName(&renderer);
+  std::string rendererLabel = "Renderer: ";
+  rendererLabel += Kotonoha::SchoolDaysUpscalingPolicy::MacRendererLabel(
+      draft.renderer);
+  if (draft.renderer != engine->GetSettings().renderer)
+    rendererLabel += " (restart)";
+  else if (draft.renderer.empty() && activeRenderer)
+    rendererLabel += std::string(" -> ") + activeRenderer;
+  ui.button(renderer, MacRendererButton(canvas), rendererLabel, false);
+  if (draft.renderer != engine->GetSettings().renderer)
+    draw("Restart to activate selected renderer", 254.0f, 350.0f, 488.0f);
+  else if (draft.upscaling.factor <= 1.0f)
+    draw("Upscaling OFF at 1.0x", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) ==
+               Kotonoha::UpscaleBackend::MetalFX && draft.renderScale >= 1.0f)
+    draw("MetalFX requires render scale below 1.0x", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) ==
+           Kotonoha::UpscaleBackend::MetalFX)
+    draw("MetalFX active; GLSL requires OpenGL", 254.0f, 350.0f, 488.0f);
+  else if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
+    draw("GLSL requires OpenGL; select shader to switch", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) !=
+           Kotonoha::UpscaleBackend::MPV)
+    draw("GLSL inactive: select MPV upscaler", 254.0f, 350.0f, 488.0f);
+#else
   if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
 #if defined(__ANDROID__) || defined(ANDROID)
     draw("GLSL shaders require MPV/GLES support", 254.0f, 350.0f, 488.0f);
@@ -4543,6 +4628,7 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
   else if (engine->GetUpscaler().resolve(draft.upscaling.backend) !=
            Kotonoha::UpscaleBackend::MPV)
     draw("GLSL inactive: select MPV upscaler", 254.0f, 350.0f, 488.0f);
+#endif
   draw(!desktopShaderDirectory.empty()
            ? DisplayClipText("Folder: " + desktopShaderDirectory.u8string(), 48)
            : draft.upscaling.shaderFiles.empty()
@@ -4589,6 +4675,10 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
     names.reserve(desktopDisplayModes.size());
     for (const auto &mode : desktopDisplayModes)
       names.push_back(Kotonoha::DisplayModeCatalog::Label(mode));
+  } else if (desktopDisplayPopup == DesktopDisplayPopup::Renderer) {
+    title = "RENDERER - CHANGES REQUIRE RESTART";
+    for (const char *driver : Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers)
+      names.push_back(Kotonoha::SchoolDaysUpscalingPolicy::MacRendererLabel(driver));
   } else if (desktopDisplayPopup == DesktopDisplayPopup::Upscaler) {
     title = "UPSCALER BACKEND";
     const std::array<Kotonoha::UpscaleBackend, 5> backends{
@@ -4596,8 +4686,22 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
         Kotonoha::UpscaleBackend::MPV, Kotonoha::UpscaleBackend::MetalFX,
         Kotonoha::UpscaleBackend::Auto};
     for (const auto backend : backends) {
-      names.push_back(std::string(Kotonoha::UpscaleBackendName(backend)) +
-                      (engine->GetUpscaler().supports(backend) ? "" : " (unavailable)"));
+      std::string label = Kotonoha::UpscaleBackendName(backend);
+#if defined(SDL_PLATFORM_MACOS)
+      if (backend == Kotonoha::UpscaleBackend::MetalFX &&
+          draft.renderer != "metal")
+        label += " (Metal; restart)";
+      else if (backend == Kotonoha::UpscaleBackend::MPV &&
+               draft.renderer != "opengl")
+        label += " (OpenGL; restart)";
+      else if (draft.renderer == engine->GetSettings().renderer &&
+               !engine->GetUpscaler().supports(backend))
+        label += " (unavailable)";
+#else
+      if (!engine->GetUpscaler().supports(backend))
+        label += " (unavailable)";
+#endif
+      names.push_back(std::move(label));
     }
   } else {
     title = engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV)
@@ -4653,8 +4757,29 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
 }
 
 bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
-  if (!displayPanelOpen() || !desktopDisplayDraftActive ||
-      desktopDisplayPopup == DesktopDisplayPopup::None) return false;
+  if (!displayPanelOpen() || !desktopDisplayDraftActive) return false;
+  if (desktopDisplayPopup == DesktopDisplayPopup::None) {
+#if defined(SDL_PLATFORM_MACOS)
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+        event.button.button == SDL_BUTTON_LEFT) {
+      const auto canvas = DesktopCanvas(
+          systemUi.ConfigMenu().CurrentVariant(), engine->screenSize(),
+          narrativePresentationHeightScale() < 0.999f);
+      if (PointIn(event.button.x, event.button.y, MacRendererButton(canvas))) {
+        const auto &drivers = Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers;
+        const auto it = std::find_if(drivers.begin(), drivers.end(),
+            [&](const char *driver) { return desktopDisplayDraft.renderer == driver; });
+        desktopDisplayPopup = DesktopDisplayPopup::Renderer;
+        desktopDisplayPopupHover = it == drivers.end() ? 0 :
+            static_cast<int>(it - drivers.begin());
+        desktopDisplayPopupScroll = 0;
+        playSound(Ui::UiSfxCue::Click);
+        return true;
+      }
+    }
+#endif
+    return false;
+  }
   auto popup = desktopDisplayPopup;
   const bool editingPath = popup == DesktopDisplayPopup::GlslPath;
   const auto finishPopup = [&] {
@@ -4671,6 +4796,8 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
   const int count = popup == DesktopDisplayPopup::Resolution
                         ? static_cast<int>(desktopDisplayModes.size())
                     : popup == DesktopDisplayPopup::Upscaler ? 5
+                    : popup == DesktopDisplayPopup::Renderer
+                        ? static_cast<int>(Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers.size())
                     : popup == DesktopDisplayPopup::Shader
                         ? static_cast<int>(shaderRows.size()) : 2;
   const int maxScroll = std::max(0, count - kDesktopPopupRows);
@@ -4739,7 +4866,9 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
       desktopDisplayDraft.upscaling.shaderFiles = chosenFile.empty()
           ? std::string{} : chosenFile.u8string();
       if (!desktopDisplayPathEdit.empty()) {
-#if !defined(__ANDROID__) && !defined(ANDROID)
+#if defined(SDL_PLATFORM_MACOS)
+        desktopDisplayDraft.renderer = "opengl";
+#elif !defined(__ANDROID__) && !defined(ANDROID)
         if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
           desktopDisplayDraft.renderer = "opengl";
 #endif
@@ -4781,17 +4910,32 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
         desktopDisplayDraft.refreshRate = native->refresh_rate;
       }
 #endif
+    } else if (popup == DesktopDisplayPopup::Renderer) {
+      Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(
+          desktopDisplayDraft,
+          Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers[static_cast<size_t>(choice)]);
     } else if (popup == DesktopDisplayPopup::Upscaler) {
       constexpr std::array<Kotonoha::UpscaleBackend, 5> backends{
           Kotonoha::UpscaleBackend::None, Kotonoha::UpscaleBackend::Linear,
           Kotonoha::UpscaleBackend::MPV, Kotonoha::UpscaleBackend::MetalFX,
           Kotonoha::UpscaleBackend::Auto};
       const auto backend = backends[static_cast<size_t>(choice)];
+#if defined(SDL_PLATFORM_MACOS)
+      auto selected = desktopDisplayDraft;
+      Kotonoha::SchoolDaysUpscalingPolicy::SelectMacBackend(selected, backend);
+      if (selected.renderer == engine->GetSettings().renderer &&
+          !engine->GetUpscaler().supports(backend)) {
+        setStatus("This upscaler is unavailable on the active renderer/device");
+        return;
+      }
+      desktopDisplayDraft = std::move(selected);
+#else
       if (!engine->GetUpscaler().supports(backend)) {
         setStatus("This upscaler is unavailable on the active renderer");
         return;
       }
       desktopDisplayDraft.upscaling.backend = backend;
+#endif
     } else if (popup == DesktopDisplayPopup::Shader) {
       const auto &row = shaderRows[static_cast<std::size_t>(choice)];
       if (row.type == Custom::Row::Type::BuiltinFolder ||
@@ -4812,7 +4956,9 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
         playSound(Ui::UiSfxCue::Click);
         return;
       }
-#if !defined(__ANDROID__) && !defined(ANDROID)
+#if defined(SDL_PLATFORM_MACOS)
+      desktopDisplayDraft.renderer = "opengl";
+#elif !defined(__ANDROID__) && !defined(ANDROID)
       if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
         desktopDisplayDraft.renderer = "opengl";
 #endif
@@ -6781,6 +6927,17 @@ void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &ac
           throw std::runtime_error(std::string("Maximize desktop window: ") +
                                    SDL_GetError());
       }
+    }
+#elif defined(SDL_PLATFORM_MACOS)
+    {
+      auto settings = engine->GetSettings();
+      // Cocoa owns native fullscreen/window transitions. Keep the stored
+      // decorated window dimensions; don't maximize to the full monitor.
+      settings.mode = action.value == 0 ? Kotonoha::WindowMode::Borderless
+                                        : Kotonoha::WindowMode::Windowed;
+      if (settings.mode != engine->GetSettings().mode)
+        engine->applySettings(settings);
+      displayPanelSelectedResolution = -1;
     }
 #endif
     displayAccepted = DisplayPolicy::ApplyRetailConfigRequest(
