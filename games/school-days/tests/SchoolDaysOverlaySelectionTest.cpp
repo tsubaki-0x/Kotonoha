@@ -58,8 +58,8 @@ int main() {
           "macOS bundle executable path must resolve to its installation root");
     Check(SchoolDays::OverlaySelection::Select(macInstallationRoot) == standard,
           "macOS app must discover the external Display Options overlay beside the bundle");
-    const auto macBundleBaseWithSeparator =
-        fs::path(macBundleBase.string() + fs::path::preferred_separator);
+    auto macBundleBaseWithSeparator = macBundleBase;
+    macBundleBaseWithSeparator += fs::path::preferred_separator;
     Check(SchoolDays::OverlaySelection::InstallationRootFromExecutableBase(
               macBundleBaseWithSeparator) == fixture,
           "macOS bundle path with SDL trailing separator must resolve correctly");
