@@ -9,6 +9,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import androidx.core.content.FileProvider;
 
 import java.io.IOException;
 import java.io.File;
@@ -21,9 +22,17 @@ import java.util.Map;
 public final class DocumentTree {
     private final ContentResolver resolver;
     private final SharedPreferences selection;
+    private final Context context;
+    private final File localRoot;
     private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
 
     public DocumentTree(Context context) {
+        this(context, null);
+    }
+
+    public DocumentTree(Context context, File localRoot) {
+        this.context = context;
+        this.localRoot = localRoot;
         resolver = context.getContentResolver();
         selection = context.getSharedPreferences("document-tree", Context.MODE_PRIVATE);
     }
@@ -40,10 +49,57 @@ public final class DocumentTree {
     }
 
     public boolean canRead(Uri uri) {
+        if (isLocalTree(uri)) return android.os.Environment.isExternalStorageManager()
+                && localRoot.isDirectory();
         for (UriPermission grant : resolver.getPersistedUriPermissions()) {
             if (grant.isReadPermission() && grant.getUri().equals(uri)) return true;
         }
         return false;
+    }
+
+    public Uri activeTree() {
+        Uri explicit = selected();
+        if (explicit != null) return explicit;
+        if (localRoot != null && android.os.Environment.isExternalStorageManager()) {
+            return Uri.fromFile(localRoot);
+        }
+        return null;
+    }
+
+    private boolean isLocalTree(Uri uri) {
+        return localRoot != null && Uri.fromFile(localRoot).equals(uri);
+    }
+
+    private String localAuthority() {
+        return context.getPackageName() + ".schooldays.downloads";
+    }
+
+    private Map<String, Entry> localChildren(Uri parent) throws IOException {
+        File directory = localRoot;
+        if (parent != null) {
+            if (!localAuthority().equals(parent.getAuthority())) throw new IOException();
+            java.util.List<String> segments = parent.getPathSegments();
+            if (segments.isEmpty() || !"schooldays".equals(segments.get(0))) throw new IOException();
+            for (int i = 1; i < segments.size(); ++i) {
+                directory = new File(directory, segments.get(i));
+            }
+        }
+        if (!directory.getCanonicalFile().toPath().startsWith(localRoot.getCanonicalFile().toPath()))
+            throw new IOException();
+        File[] children = directory.listFiles();
+        if (children == null) throw new IOException();
+        Map<String, Entry> entries = new HashMap<>();
+        for (File child : children) {
+            if (Thread.currentThread().isInterrupted()) throw new IOException();
+            if (Files.isSymbolicLink(child.toPath())) continue;
+            if (!child.getCanonicalFile().toPath().startsWith(localRoot.getCanonicalFile().toPath()))
+                continue;
+            if (!child.isFile() && !child.isDirectory()) continue;
+            Uri uri = FileProvider.getUriForFile(context, localAuthority(), child);
+            entries.put(child.getName(), new Entry(uri, child.isDirectory(),
+                    child.isDirectory() ? -1 : child.length()));
+        }
+        return entries;
     }
 
     public void remember(Intent result) throws IOException {
@@ -95,6 +151,10 @@ public final class DocumentTree {
     }
 
     public Map<String, Entry> children(Uri tree, Uri parent) throws IOException {
+        if (isLocalTree(tree)) {
+            if (!canRead(tree)) throw new SecurityException();
+            return localChildren(parent);
+        }
         String id = parent == null ? DocumentsContract.getTreeDocumentId(tree)
                 : DocumentsContract.getDocumentId(parent);
         Uri listing = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);

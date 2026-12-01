@@ -18,6 +18,27 @@ cmake --build build --target SchoolDays
 Forneça os GPK originais e licenciados. A interface Display Options do Windows usa arte personalizada separada.
 Use o launcher ou passe `--school-days /caminho/para/dados` ao executável. Nunca versione dados comerciais.
 
+### Pacotes privados DEV e DIST
+
+DEV mantém a apresentação inicial do Kotonoha; DIST a ignora, preservando o
+logo original do jogo. No Windows, um ícone retail licenciado e extraído
+localmente pode ser selecionado com
+`-DKOTONOHA_SCHOOL_DAYS_WINDOWS_ICON_SOURCE=/path/to/SchoolDays.ico`.
+No Android, `-PschoolDaysIconSource=/path/to/SchoolDays.png` seleciona o ícone
+local correspondente. São entradas opcionais privadas, não assets do Git.
+
+Para uma compilação Android DIST privada e autorizada, defina
+`-PschoolDaysProvisioningSource=/path/to/SchoolDaysHQ` apontando para a pasta
+local com `game-assets/` aprovados (rota, estilos e legendas forçadas) e
+`translations/` (JSON e scripts traduzidos). Somente os arquivos permitidos
+são incluídos; `Packs/` originais permanecem externos. Após a autorização de
+acesso ao armazenamento pelo Android, DIST prepara `Download/SchoolDaysHQ`,
+copiando apenas arquivos ausentes. Uma pasta escolhida anteriormente pelo
+Storage Access Framework permanece prioritária. Nenhuma tradução, pacote,
+save ou configuração existente é substituída. Sem a entrada privada de
+provisionamento, o fluxo normal de pasta externa continua disponível.
+Não publique binários contendo assets sem licença.
+
 ## Compatibilidade dos índices GPK
 
 O leitor de GPK agora aceita preenchimento de zeros após o terminador do PIDX

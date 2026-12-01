@@ -121,4 +121,7 @@
     <string name="sd_discord_heading">Discord Rich Presence</string>
     <string name="sd_discord_toggle">Включить Rich Presence</string>
     <string name="sd_discord_description">Показывает игровую активность в приложении Discord. Повторный вход не требуется.</string>
+    <string name="sd_provision_title">Подготовка папки игры</string>
+    <string name="sd_provision_permission">Разрешите доступ к файлам, чтобы School Days HQ создала Download/SchoolDaysHQ и установила маршруты, субтитры и переводы. Существующие файлы будут сохранены. Затем поместите туда оригинальную папку Packs.</string>
+    <string name="sd_provision_grant">Разрешить доступ</string>
 </resources>
