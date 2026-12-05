@@ -8,7 +8,16 @@
 #import <UIKit/UIKit.h>
 
 #include "SchoolDaysIOSBridge.h"
+#include "../src/SchoolDaysAssets.hpp"
+#include <Kotonoha/Filesystem/StoragePaths.hpp>
+#include <Kotonoha/media/MediaDecoder.hpp>
+#include <Kotonoha/routing/SchoolDaysEndBackgroundResolver.hpp>
+#include <Kotonoha/routing/SchoolDaysTitleProfile.hpp>
 #include <SDL3/SDL.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
 
 typedef void (^SchoolDaysIOSLaunchBlock)(
     NSString *directory, NSString *routePath, NSString *translationPath,
@@ -62,6 +71,161 @@ void configureAudioSessionOnce() {
                 }];
   });
 }
+
+// Plays retail TitleBGM directly from user-authorized Packs/Ini.GPK + BGM.GPK
+// using shared C++ GPK/FFmpeg decoding, mirroring Android SchoolDaysTitleBgmPlayer.
+struct LauncherBgmPlayer {
+  AVAudioEngine *engine = nil;
+  AVAudioPlayerNode *node = nil;
+  AVAudioPCMBuffer *buffer = nil;
+  std::string loadedRoot;
+  bool wantsPlaying = false;
+  bool inBackground = false;
+  id bgObserver = nil;
+  id fgObserver = nil;
+
+  void installLifecycleObservers() {
+    if (bgObserver)
+      return;
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    bgObserver = [nc addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                 object:nil
+                                  queue:[NSOperationQueue mainQueue]
+                             usingBlock:^(NSNotification *) {
+                               inBackground = true;
+                               if (node && node.isPlaying)
+                                 [node pause];
+                             }];
+    fgObserver = [nc addObserverForName:UIApplicationWillEnterForegroundNotification
+                                 object:nil
+                                  queue:[NSOperationQueue mainQueue]
+                             usingBlock:^(NSNotification *) {
+                               inBackground = false;
+                               if (wantsPlaying && engine && node && buffer) {
+                                 NSError *err = nil;
+                                 if (!engine.isRunning)
+                                   [engine startAndReturnError:&err];
+                                 if (!node.isPlaying)
+                                   [node play];
+                               }
+                             }];
+  }
+
+  void stopAndRelease() {
+    wantsPlaying = false;
+    if (node) {
+      [node stop];
+      node = nil;
+    }
+    if (engine) {
+      [engine stop];
+      engine = nil;
+    }
+    buffer = nil;
+    loadedRoot.clear();
+  }
+
+  bool loadFromRoot(const std::string &root) {
+    if (root.empty())
+      return false;
+    if (root == loadedRoot && buffer != nil)
+      return true;
+    stopAndRelease();
+    try {
+      SchoolDays::Assets assets(Kotonoha::gameDataDirectory(root));
+      Kotonoha::SchoolDaysEndBackgroundResolver::Profile profile;
+      std::string error;
+      if (!Kotonoha::SchoolDaysTitleProfile::Load(
+              assets.root().string(), &profile, &error))
+        return false;
+      std::vector<Uint8> oggBytes;
+      try {
+        oggBytes = assets.read(assets.resolve(profile.titleBgmStem + "_loop.ogg"));
+      } catch (...) {
+        oggBytes = assets.read(assets.resolve(profile.titleBgmStem + ".ogg"));
+      }
+      Kotonoha::AudioClip clip;
+      if (!Kotonoha::MediaDecoder::tryDecodeAudio(oggBytes, clip) ||
+          clip.data.empty() || clip.spec.format != SDL_AUDIO_F32 ||
+          clip.spec.channels <= 0 || clip.spec.freq <= 0)
+        return false;
+
+      const AVAudioChannelCount channels =
+          static_cast<AVAudioChannelCount>(clip.spec.channels);
+      const std::size_t bytesPerFrame =
+          static_cast<std::size_t>(channels) * sizeof(float);
+      if (bytesPerFrame == 0 || clip.data.size() < bytesPerFrame)
+        return false;
+      const AVAudioFrameCount frames =
+          static_cast<AVAudioFrameCount>(clip.data.size() / bytesPerFrame);
+      AVAudioFormat *fmt = [[AVAudioFormat alloc]
+          initStandardFormatWithSampleRate:static_cast<double>(clip.spec.freq)
+                                  channels:channels];
+      if (!fmt)
+        return false;
+      AVAudioPCMBuffer *pcm =
+          [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:frames];
+      if (!pcm)
+        return false;
+      pcm.frameLength = frames;
+      float *const *channelData = pcm.floatChannelData;
+      if (!channelData)
+        return false;
+      const Uint8 *raw = clip.data.data();
+      for (AVAudioFrameCount f = 0; f < frames; ++f) {
+        for (AVAudioChannelCount c = 0; c < channels; ++c) {
+          float sample = 0.0f;
+          const std::size_t offset =
+              (static_cast<std::size_t>(f) * channels + c) * sizeof(float);
+          std::memcpy(&sample, raw + offset, sizeof(float));
+          channelData[c][f] = sample;
+        }
+      }
+
+      engine = [[AVAudioEngine alloc] init];
+      node = [[AVAudioPlayerNode alloc] init];
+      [engine attachNode:node];
+      [engine connect:node to:engine.mainMixerNode format:fmt];
+      node.volume = 0.60f;
+      buffer = pcm;
+      loadedRoot = root;
+      [node scheduleBuffer:buffer
+                    atTime:nil
+                   options:AVAudioPlayerNodeBufferLoops
+         completionHandler:nil];
+      return true;
+    } catch (...) {
+      stopAndRelease();
+      return false;
+    }
+  }
+
+  void update(const std::string &root, bool enabled) {
+    installLifecycleObservers();
+    wantsPlaying = enabled;
+    if (!enabled || root.empty()) {
+      if (node && node.isPlaying)
+        [node pause];
+      if (root.empty())
+        stopAndRelease();
+      return;
+    }
+    if (!loadFromRoot(root))
+      return;
+    if (inBackground)
+      return;
+    NSError *err = nil;
+    if (!engine.isRunning && ![engine startAndReturnError:&err])
+      return;
+    if (!node.isPlaying)
+      [node play];
+  }
+};
+
+LauncherBgmPlayer &launcherBgm() {
+  static LauncherBgmPlayer player;
+  return player;
+}
 } // namespace
 
 extern "C" {
@@ -105,10 +269,20 @@ void SchoolDaysIOSPresentLauncher(SchoolDaysIOSLaunchCallback onLaunch,
 
 void SchoolDaysIOSDismissLauncher(void) {
   runOnMain(^{
+    launcherBgm().stopAndRelease();
     Class<SchoolDaysIOSLauncherPresenterProtocol> cls = presenterClass();
     if (cls && [cls respondsToSelector:@selector(dismiss)]) {
       [cls dismiss];
     }
+  });
+}
+
+void SchoolDaysIOSUpdateLauncherBgm(const char *rootDirectory, int enabled) {
+  std::string root = rootDirectory ? rootDirectory : "";
+  const bool wantPlay = enabled != 0;
+  runOnMain(^{
+    configureAudioSessionOnce();
+    launcherBgm().update(root, wantPlay);
   });
 }
 
