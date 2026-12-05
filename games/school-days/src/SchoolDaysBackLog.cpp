@@ -444,7 +444,7 @@ bool SchoolDaysBackLogModel::ActivatePointer(int x, int y, Action *out) {
   out->rawIndex = currentRawIndex_;
   return true;
 }
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
 bool SchoolDaysBackLogModel::MobileScroll(int delta) {
   if (!StepCursor(delta)) return false;
   selection_ = -1;

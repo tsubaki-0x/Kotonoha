@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Kotonoha/routing/SchoolDaysPlatform.hpp>
+
 #include <array>
 #include <algorithm>
 #include <string>
@@ -76,7 +78,7 @@ public:
     // request; the caller must reproduce the high-level Save boundary before
     // reporting StayOpen back to the outer flow.
     bool Activate(Output* output);
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
     bool MobileSwipePage(int delta) {
         if (!open_ || pendingRow_ >= 0 || commentRow_ >= 0 || delta == 0) return false;
         const int next = std::clamp(page_ + delta, 0, 9);

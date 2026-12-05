@@ -4,6 +4,8 @@
 #include "SchoolDaysMobileProfile.hpp"
 #include "SchoolDaysAssets.hpp"
 #include "SchoolDaysOverlaySelection.hpp"
+#include "SchoolDaysWindowIcon.hpp"
+#include <Kotonoha/routing/SchoolDaysPlatform.hpp>
 
 #include <Kotonoha/Filesystem/StoragePaths.hpp>
 #include <Kotonoha/core/DiscImage.hpp>
@@ -53,6 +55,12 @@ Kotonoha::EngineSettings defaultSchoolDaysLauncherSettings() {
   defaults.upscaling.backend = Kotonoha::UpscaleBackend::Auto;
   defaults.upscaling.preset = Kotonoha::UpscalePreset::ArtCNN;
   defaults.upscaling.factor = 1.5f;
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+  Kotonoha::SchoolDaysUpscalingPolicy::LinuxDefaults(defaults);
+#elif defined(SDL_PLATFORM_MACOS)
+  Kotonoha::SchoolDaysUpscalingPolicy::MacDefaults(defaults);
+#elif KOTONOHA_SCHOOL_DAYS_IOS
+  Kotonoha::SchoolDaysUpscalingPolicy::IosDefaults(defaults);
 #elif defined(__ANDROID__) || defined(ANDROID)
   // Use the same mobile-low first-run profile as SDL_AppInit. Opening the
   // launcher must not save generic desktop defaults before the game starts.
@@ -540,10 +548,12 @@ std::string Launcher::trId(Kotonoha::SchoolDaysLauncherLocale::Key key,
 }
 
 void Launcher::applyWindowTitle() {
-  if (launcherWindow())
+  if (launcherWindow()) {
     SDL_SetWindowTitle(
         launcherWindow(),
         tr(Kotonoha::SchoolDaysLauncherLocale::Key::WindowTitle));
+    ApplyWindowIcon(launcherWindow());
+  }
 }
 
 void Launcher::setLauncherUiLanguage(
@@ -1356,9 +1366,12 @@ std::filesystem::path Launcher::effectiveOverlayRoot() const {
                                  ? fs::path(scriptOverlayPath)
                                  : fs::path(currentSettings().assetOverlayPath);
   fs::path executableRoot;
-#if defined(_WIN32) && !defined(__ANDROID__)
+#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
   if (const char *base = SDL_GetBasePath(); base && *base)
     executableRoot = base;
+#elif defined(__APPLE__)
+  if (const char *base = SDL_GetBasePath(); base && *base)
+    executableRoot = OverlaySelection::InstallationRootFromExecutableBase(base);
 #endif
   return OverlaySelection::Select(executableRoot, requested);
 }
@@ -1596,20 +1609,46 @@ void Launcher::drawGraphicsOptions() {
   ImGui::SliderFloat(trId(Key::GraphicsRenderScale, "##sd").c_str(),
                      &draft.renderScale, 0.25f, 1.0f, "%.2fx");
   const std::string renderer =
-      draft.renderer.empty() ? tr(Key::GraphicsAutomatic) : draft.renderer;
+      draft.renderer.empty() ? tr(Key::GraphicsAutomatic) :
+#if defined(SDL_PLATFORM_MACOS)
+      Kotonoha::SchoolDaysUpscalingPolicy::MacRendererLabel(draft.renderer);
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+      Kotonoha::SchoolDaysUpscalingPolicy::LinuxRendererLabel(draft.renderer);
+#else
+      draft.renderer;
+#endif
 #if defined(__ANDROID__) || defined(ANDROID)
   draft.renderer = "opengles2";
   ImGui::TextDisabled("%s", tr(Key::GraphicsRendererGles));
+#elif KOTONOHA_SCHOOL_DAYS_IOS
+  draft.renderer = "metal";
+  ImGui::TextDisabled("Renderer: Metal (device-native)");
 #else
   if (ImGui::BeginCombo(trId(Key::GraphicsRenderer, "##sd").c_str(),
                         renderer.c_str())) {
     if (ImGui::Selectable(tr(Key::GraphicsAutomatic), draft.renderer.empty()))
       Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(draft, {});
+#if defined(SDL_PLATFORM_MACOS)
+    for (const char *driver : Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers) {
+      if (*driver && ImGui::Selectable(
+              Kotonoha::SchoolDaysUpscalingPolicy::MacRendererLabel(driver),
+              draft.renderer == driver))
+        Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(draft, driver);
+    }
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+    for (const char *driver : Kotonoha::SchoolDaysUpscalingPolicy::LinuxRenderers) {
+      if (*driver && ImGui::Selectable(
+              Kotonoha::SchoolDaysUpscalingPolicy::LinuxRendererLabel(driver),
+              draft.renderer == driver))
+        Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(draft, driver);
+    }
+#else
     for (int index = 0; index < SDL_GetNumRenderDrivers(); ++index) {
       const char *driver = SDL_GetRenderDriver(index);
       if (driver && ImGui::Selectable(driver, draft.renderer == driver))
         Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(draft, driver);
     }
+#endif
     ImGui::EndCombo();
   }
 #endif
@@ -1635,9 +1674,13 @@ void Launcher::drawGraphicsOptions() {
 #endif
       if (ImGui::Selectable(upscalerLabel(backend),
                             draft.upscaling.backend == backend)) {
+#if defined(SDL_PLATFORM_MACOS)
+        Kotonoha::SchoolDaysUpscalingPolicy::SelectMacBackend(draft, backend);
+#else
         draft.upscaling.backend = backend;
         if (backend == Kotonoha::UpscaleBackend::MPV)
           draft.renderer = Kotonoha::isMobilePlatform() ? "opengles2" : "opengl";
+#endif
       }
     }
     ImGui::EndCombo();
@@ -1646,6 +1689,12 @@ void Launcher::drawGraphicsOptions() {
                      &draft.upscaling.factor, 1.0f, 4.0f, "%.2fx");
   if (draft.upscaling.factor <= 1.0f)
     ImGui::TextDisabled("%s", tr(Key::GraphicsUpscaleOffNote));
+#if defined(SDL_PLATFORM_MACOS)
+  if (draft.renderer == "metal" && draft.renderScale >= 1.0f &&
+      (draft.upscaling.backend == Kotonoha::UpscaleBackend::MetalFX ||
+       draft.upscaling.backend == Kotonoha::UpscaleBackend::Auto))
+    ImGui::TextDisabled("MetalFX needs a render scale below 1.0x.");
+#endif
   const char *presetLabel = draft.upscaling.shaderFiles.empty()
                                 ? Kotonoha::UpscalePresetName(draft.upscaling.preset)
                                 : tr(Key::GraphicsCustomGlslPreset);
@@ -1673,6 +1722,13 @@ void Launcher::drawGraphicsOptions() {
     ImGui::EndCombo();
   }
   ImGui::TextDisabled("%s", tr(Key::GraphicsShaderPresetNote));
+#if defined(SDL_PLATFORM_MACOS)
+  if (draft.renderer == "metal") {
+    ImGui::TextWrapped("MetalFX requires a supported Metal device. "
+                       "Auto falls back to Linear when unavailable. "
+                       "GLSL shaders select OpenGL + MPV.");
+  } else
+#endif
   if (!draft.renderer.empty() &&
       !Kotonoha::SchoolDaysUpscalingPolicy::IsOpenGLRenderer(draft.renderer)) {
     ImGui::TextWrapped(tr(Key::GraphicsNonGlWarning), draft.renderer.c_str());
@@ -2433,6 +2489,12 @@ bool Launcher::validate(std::string &error) {
     error = tr(Kotonoha::SchoolDaysLauncherLocale::Key::ErrMpvRequiresOpenGl);
     return false;
   }
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_IOS
+  if (Kotonoha::SchoolDaysUpscalingPolicy::IncompatibleMetalFXSelection(settings())) {
+    error = "MetalFX requires the Metal renderer.";
+    return false;
+  }
+#endif
   if (retailConfigReady) {
     try {
       checkRetailFileUnchanged();

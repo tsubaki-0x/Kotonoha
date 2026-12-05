@@ -167,6 +167,31 @@ if(WIN32 AND NOT ANDROID)
     else()
         message(STATUS "School Days Windows icon pending: ${SCHOOL_DAYS_WINDOWS_ICON}")
     endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    set(KOTONOHA_SCHOOL_DAYS_LINUX_ICON_SOURCE "" CACHE FILEPATH
+        "Private School Days Linux PNG or ICO icon override")
+    if(KOTONOHA_SCHOOL_DAYS_LINUX_ICON_SOURCE)
+        if(NOT EXISTS "${KOTONOHA_SCHOOL_DAYS_LINUX_ICON_SOURCE}" OR
+           IS_DIRECTORY "${KOTONOHA_SCHOOL_DAYS_LINUX_ICON_SOURCE}")
+            message(FATAL_ERROR
+                "School Days Linux icon override missing: ${KOTONOHA_SCHOOL_DAYS_LINUX_ICON_SOURCE}")
+        endif()
+        get_filename_component(_sd_linux_icon_ext
+            "${KOTONOHA_SCHOOL_DAYS_LINUX_ICON_SOURCE}" LAST_EXT)
+        string(TOLOWER "${_sd_linux_icon_ext}" _sd_linux_icon_ext)
+        if(_sd_linux_icon_ext STREQUAL ".png")
+            set(_sd_linux_icon_dest "assets/SchoolDays.png")
+        else()
+            set(_sd_linux_icon_dest "assets/SchoolDays.ico")
+        endif()
+        add_custom_command(TARGET SchoolDays POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:SchoolDays>/assets"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${KOTONOHA_SCHOOL_DAYS_LINUX_ICON_SOURCE}"
+                "$<TARGET_FILE_DIR:SchoolDays>/${_sd_linux_icon_dest}"
+            COMMENT "Stage approved School Days Linux window icon"
+            VERBATIM)
+    endif()
 endif()
 
 # This font is a separately supplied local QA asset, not tracked game content.
@@ -258,6 +283,29 @@ endif()
 kotonoha_preload_asset(SchoolDays
     "${CMAKE_CURRENT_SOURCE_DIR}/game-assets/school-days-hq.ktnroute"
     "/game-assets/school-days-hq.ktnroute")
+
+# Native macOS and Linux smoke tests launch the real binary while local game
+# assets remain external. Mirror the final package layout by staging only the
+# two tracked public files; never copy private retail data into CI output.
+if(((APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND KOTONOHA_BUILD_MACOS_BUNDLES) OR
+    (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)) AND BUILD_TESTING)
+    get_target_property(_school_days_runtime_output SchoolDays RUNTIME_OUTPUT_DIRECTORY)
+    if(NOT _school_days_runtime_output)
+        message(FATAL_ERROR "School Days runtime output directory is undefined")
+    endif()
+    set(_school_days_test_game_assets "${_school_days_runtime_output}/game-assets")
+    add_custom_target(SchoolDaysTestExternalAssets
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_school_days_test_game_assets}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/game-assets/school-days-hq.ktnroute"
+            "${_school_days_test_game_assets}/school-days-hq.ktnroute"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/game-assets/styles.ass"
+            "${_school_days_test_game_assets}/styles.ass"
+        COMMENT "Stage tracked public School Days assets for native smoke tests"
+        VERBATIM)
+    add_dependencies(SchoolDays SchoolDaysTestExternalAssets)
+endif()
 
 # Embed approved custom Display UI, identically in Windows and Android
 # DEV/DIST. Retail-derived General/Sound edits require an explicit private QA

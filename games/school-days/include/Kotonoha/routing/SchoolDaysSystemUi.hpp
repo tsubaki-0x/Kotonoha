@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Kotonoha/routing/SchoolDaysPlatform.hpp>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -146,7 +148,7 @@ public:
 
     bool HandleEvent(SDL_Renderer* renderer, const SDL_Event* event,
                      Output* output);
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
     bool MobileSwipePage(int delta) {
         if (saveLoad_.IsOpen()) return saveLoad_.MobileSwipePage(delta);
         if (replay_.IsOpen()) return replay_.MobileSwipePage(delta);

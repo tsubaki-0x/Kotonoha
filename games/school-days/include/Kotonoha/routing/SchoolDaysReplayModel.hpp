@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Kotonoha/routing/SchoolDaysPlatform.hpp>
+
 #include <array>
 #include <algorithm>
 #include <string>
@@ -45,7 +47,7 @@ public:
   void StepSelection(int delta);
   int HitControl(int x, int y) const;
   bool Activate(Action *out);
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
     bool MobileSwipePage(int delta) {
         if (!open_ || sceneCheckOpen_ || delta == 0) return false;
         const int last = view_ == View::HScene ? 3 : 9;

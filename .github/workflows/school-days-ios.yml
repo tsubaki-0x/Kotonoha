@@ -1,0 +1,190 @@
+name: School Days HQ clean iOS packages
+
+on:
+  push:
+    branches:
+      - 'work/school-days-linux-ios-dev'
+      - 'work/school-days-linux-ios-dist'
+      - 'build/school-days-ios-dev-*'
+      - 'build/school-days-ios-dist-*'
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: School Days iOS build variant
+        required: true
+        type: choice
+        options:
+          - DEV
+          - DIST
+        default: DEV
+
+permissions:
+  contents: read
+
+concurrency:
+  group: school-days-ios-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.variant || 'auto' }}
+  cancel-in-progress: false
+
+jobs:
+  school-days-ios:
+    name: School Days iOS (${{ matrix.sdk_label }})
+    runs-on: macos-15
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk_label: iphonesimulator
+            sdk: iphonesimulator
+            triplet: arm64-ios-simulator
+            vcpkg_dir: simulator
+            destination: generic/platform=iOS Simulator
+          - sdk_label: iphoneos-unsigned
+            sdk: iphoneos
+            triplet: arm64-ios
+            vcpkg_dir: ios
+            destination: generic/platform=iOS
+    env:
+      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-ios-dist-'))) && 'DIST' || 'DEV' }}
+      SD_BUNDLE_ID: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-ios-dist-'))) && 'me.hirameki.kotonoha.schooldays.dist' || 'me.hirameki.kotonoha.schooldays' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Apple/vcpkg prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          brew install cmake ninja pkg-config nasm yasm autoconf autoconf-archive automake libtool
+          tools_dir="$RUNNER_TEMP/kotonoha-gnu-tools"
+          mkdir -p "$tools_dir"
+          ln -s "$(brew --prefix libtool)/bin/glibtoolize" "$tools_dir/libtoolize"
+          echo "$tools_dir" >> "$GITHUB_PATH"
+          git clone --quiet https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --quiet 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-binary-cache/ios
+          key: kotonoha-deps-v2-ios-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
+          restore-keys: |
+            kotonoha-deps-v2-ios-${{ matrix.triplet }}-
+
+      - name: Run build metadata and Xcode source audits
+        run: |
+          python3 tools/ValidateBuildMetadata.py
+          python3 tools/check_xcode_sources.py
+
+      - name: Prepare vcpkg iOS dependencies (${{ matrix.triplet }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vcpkg-binary-cache/ios "buildsystems/xcode/vcpkg/${{ matrix.vcpkg_dir }}"
+          export VCPKG_BINARY_SOURCES="clear;files,$GITHUB_WORKSPACE/vcpkg-binary-cache/ios,readwrite"
+          "$VCPKG_ROOT/vcpkg" install \
+            --triplet="${{ matrix.triplet }}" \
+            --overlay-ports="$GITHUB_WORKSPACE/vcpkg-overlays/ports" \
+            --x-manifest-root="$GITHUB_WORKSPACE" \
+            --x-install-root="$GITHUB_WORKSPACE/buildsystems/xcode/vcpkg/${{ matrix.vcpkg_dir }}"
+
+      - name: Build SDL3 and SDL3_ttf iOS frameworks (${{ matrix.sdk }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project lib/submodules/SDL/Xcode/SDL/SDL.xcodeproj \
+            -target SDL3 -configuration Release -sdk "${{ matrix.sdk }}" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            BUILD_DIR="$GITHUB_WORKSPACE/lib/submodules/SDL/Xcode/SDL/build" build
+          xcodebuild -project lib/submodules/SDL_ttf/Xcode/SDL_ttf.xcodeproj \
+            -target SDL3_ttf -configuration Release -sdk "${{ matrix.sdk }}" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            FRAMEWORK_SEARCH_PATHS="\$(inherited) $GITHUB_WORKSPACE/lib/submodules/SDL/Xcode/SDL/build/Release-${{ matrix.sdk }}" \
+            BUILD_DIR="$GITHUB_WORKSPACE/lib/submodules/SDL_ttf/Xcode/build" build
+
+      - name: Build SchoolDays-iOS (${{ env.SD_VARIANT }} / ${{ matrix.sdk }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          derived="$RUNNER_TEMP/DerivedData-SchoolDays-iOS"
+          extra_defs=""
+          extra_swift=""
+          if [ "$SD_VARIANT" = "DIST" ]; then
+            extra_defs="KOTONOHA_DISTRIBUTION_BUILD=1"
+            extra_swift="KOTONOHA_DISTRIBUTION_BUILD"
+          fi
+          xcodebuild -project buildsystems/xcode/Kotonoha.xcodeproj \
+            -target SchoolDays-iOS \
+            -configuration Release \
+            -sdk "${{ matrix.sdk }}" \
+            -destination "${{ matrix.destination }}" \
+            -derivedDataPath "$derived" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            KOTONOHA_SCHOOL_DAYS_IOS_BUNDLE_ID="$SD_BUNDLE_ID" \
+            KOTONOHA_SCHOOL_DAYS_EXTRA_DEFS="${extra_defs}" \
+            KOTONOHA_SCHOOL_DAYS_EXTRA_SWIFT_FLAGS="${extra_swift}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Verify Mach-O arm64 binary, bundle ID, icons and frameworks
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DerivedData-SchoolDays-iOS/Build/Products/Release-${{ matrix.sdk }}/SchoolDays.app"
+          test -d "$app"
+          exe="$app/SchoolDays"
+          test -f "$exe"
+          test "$(lipo -archs "$exe")" = "arm64"
+          vtool -show-build "$exe" | tee "$RUNNER_TEMP/ios-build-version.txt"
+          grep -Fq 'minos 15.0' "$RUNNER_TEMP/ios-build-version.txt"
+          bid=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          test "$bid" = "$SD_BUNDLE_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$app/Info.plist")" = "true"
+          for icon in KotonohaIcon76.png KotonohaIcon120.png KotonohaIcon152.png KotonohaIcon167.png KotonohaIcon180.png KotonohaIcon1024.png; do
+            test -s "$app/$icon"
+          done
+          for fw in SDL3 SDL3_ttf KotonohaEngine KotonohaImGui; do
+            test -d "$app/Frameworks/${fw}.framework"
+          done
+          otool -L "$app/Frameworks/KotonohaEngine.framework/KotonohaEngine" | tee "$RUNNER_TEMP/ios-engine-libs.txt"
+          if [ "${{ matrix.sdk }}" = "iphoneos" ]; then
+            grep -q 'MetalFX.framework' "$RUNNER_TEMP/ios-engine-libs.txt"
+          fi
+
+      - name: Package clean iOS artifact (${{ matrix.sdk_label }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DerivedData-SchoolDays-iOS/Build/Products/Release-${{ matrix.sdk }}/SchoolDays.app"
+          rm -rf package release
+          mkdir -p package/game-assets package/licenses release
+          cp games/school-days/game-assets/school-days-hq.ktnroute package/game-assets/
+          cp games/school-days/game-assets/styles.ass package/game-assets/
+          cp LICENSE THIRD_PARTY_NOTICES.md package/licenses/
+          cp assets/Anime4K/LICENSE-Anime4K.txt assets/ArtCNN/LICENSE-ArtCNN.txt package/licenses/
+          ditto "$app" package/SchoolDays.app
+          if [ "${{ matrix.sdk }}" = "iphoneos" ]; then
+            mkdir -p ipa_stage/Payload
+            ditto "$app" ipa_stage/Payload/SchoolDays.app
+            (cd ipa_stage && zip -qr "../package/SchoolDaysHQ-iOS-${SD_VARIANT}-arm64-unsigned.ipa" Payload)
+          fi
+          if find package -type f \( -iname '*.gpk' -o -iname '*.wmv' -o -iname '*.ors' \) | grep -q .; then
+            echo 'Unexpected commercial game data in clean iOS package' >&2
+            exit 1
+          fi
+          zip_name="SchoolDaysHQ-iOS-${SD_VARIANT}-arm64-${{ matrix.sdk_label }}-clean.zip"
+          ditto -c -k --sequesterRsrc package "release/$zip_name"
+          (cd release && shasum -a 256 "$zip_name" > "$zip_name.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SchoolDaysHQ-iOS-${{ env.SD_VARIANT }}-arm64-${{ matrix.sdk_label }}-clean
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14

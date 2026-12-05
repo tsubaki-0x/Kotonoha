@@ -1,0 +1,42 @@
+#pragma once
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+#if defined(__ANDROID__) || defined(ANDROID)
+#define KOTONOHA_SCHOOL_DAYS_ANDROID 1
+#else
+#define KOTONOHA_SCHOOL_DAYS_ANDROID 0
+#endif
+
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+#define KOTONOHA_SCHOOL_DAYS_IOS 1
+#else
+#define KOTONOHA_SCHOOL_DAYS_IOS 0
+#endif
+
+#if KOTONOHA_SCHOOL_DAYS_ANDROID || KOTONOHA_SCHOOL_DAYS_IOS
+#define KOTONOHA_SCHOOL_DAYS_MOBILE 1
+#else
+#define KOTONOHA_SCHOOL_DAYS_MOBILE 0
+#endif
+
+#if defined(__linux__) && !KOTONOHA_SCHOOL_DAYS_ANDROID
+#define KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP 1
+#else
+#define KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP 0
+#endif
+
+#if defined(__APPLE__) && !KOTONOHA_SCHOOL_DAYS_IOS
+#define KOTONOHA_SCHOOL_DAYS_MACOS 1
+#else
+#define KOTONOHA_SCHOOL_DAYS_MACOS 0
+#endif
+
+#if defined(_WIN32) || KOTONOHA_SCHOOL_DAYS_MACOS ||                           \
+    KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+#define KOTONOHA_SCHOOL_DAYS_DESKTOP 1
+#else
+#define KOTONOHA_SCHOOL_DAYS_DESKTOP 0
+#endif

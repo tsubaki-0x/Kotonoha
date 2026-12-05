@@ -6,6 +6,14 @@
 #include <cassert>
 #include <stdexcept>
 #include <vector>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 using namespace std::chrono_literals;
 using namespace Kotonoha::Integrations;
@@ -142,9 +150,97 @@ void testShutdown() {
   RichPresence nullSession(nullptr, 123456, {});
   nullSession.setDetails("ignored");
 }
+#if defined(__linux__) && !defined(__ANDROID__)
+void testLinuxUnixSocketIpc() {
+  assert(desktopPresenceAvailable());
+  const auto tempDir =
+      std::filesystem::temp_directory_path() /
+      ("kotonoha-discord-ipc-" + std::to_string(::getpid()));
+  std::error_code ec;
+  std::filesystem::remove_all(tempDir, ec);
+  std::filesystem::create_directories(tempDir);
+  const std::string socketPath = (tempDir / "discord-ipc-0").string();
+
+  const int serverFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  assert(serverFd >= 0);
+  struct sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  assert(socketPath.size() < sizeof(addr.sun_path));
+  std::memcpy(addr.sun_path, socketPath.c_str(), socketPath.size() + 1);
+  assert(::bind(serverFd, reinterpret_cast<struct sockaddr *>(&addr),
+                sizeof(addr)) == 0);
+  assert(::listen(serverFd, 2) == 0);
+
+  std::string handshakeBody, publishBody, clearBody;
+  std::thread server([&] {
+    const int clientFd = ::accept(serverFd, nullptr, nullptr);
+    if (clientFd < 0)
+      return;
+    const auto readFrame = [clientFd](std::uint32_t &op, std::string &body) {
+      std::uint32_t hdr[2]{};
+      if (::recv(clientFd, hdr, sizeof(hdr), MSG_WAITALL) != sizeof(hdr))
+        return false;
+      op = hdr[0];
+      body.assign(hdr[1], '\0');
+      if (hdr[1] &&
+          ::recv(clientFd, body.data(), hdr[1], MSG_WAITALL) !=
+              static_cast<ssize_t>(hdr[1]))
+        return false;
+      return true;
+    };
+    const auto writeFrame = [clientFd](std::uint32_t op,
+                                       const std::string &body) {
+      std::uint32_t hdr[2]{op, static_cast<std::uint32_t>(body.size())};
+      (void)::send(clientFd, hdr, sizeof(hdr), MSG_NOSIGNAL);
+      if (!body.empty())
+        (void)::send(clientFd, body.data(), body.size(), MSG_NOSIGNAL);
+    };
+    std::uint32_t op = 0;
+    if (readFrame(op, handshakeBody) && op == 0) {
+      writeFrame(1, "{\"evt\":\"READY\",\"data\":{}}");
+    }
+    if (readFrame(op, publishBody) && op == 1) {
+      writeFrame(1, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"1\"}");
+    }
+    (void)readFrame(op, clearBody);
+    ::close(clientFd);
+  });
+
+  const char *prevXdg = std::getenv("XDG_RUNTIME_DIR");
+  const std::string savedXdg = prevXdg ? prevXdg : "";
+  ::setenv("XDG_RUNTIME_DIR", tempDir.c_str(), 1);
+  {
+    auto transport = discordDesktop("1234567890", "school_days_logo");
+    assert(transport);
+    assert(transport->connect());
+    assert(transport->healthy());
+    assert(transport->publish("Playing School Days HQ", 1700000000));
+    transport->clear();
+    transport->close();
+  }
+  if (prevXdg)
+    ::setenv("XDG_RUNTIME_DIR", savedXdg.c_str(), 1);
+  else
+    ::unsetenv("XDG_RUNTIME_DIR");
+
+  server.join();
+  ::close(serverFd);
+  std::filesystem::remove_all(tempDir, ec);
+
+  assert(handshakeBody.find("\"client_id\":\"1234567890\"") != std::string::npos);
+  assert(publishBody.find("\"details\":\"Playing School Days HQ\"") !=
+         std::string::npos);
+  assert(publishBody.find("\"large_image\":\"school_days_logo\"") !=
+         std::string::npos);
+  assert(clearBody.find("\"activity\":null") != std::string::npos);
+}
+#endif
 } // namespace
 
 int main() {
   testReconnect();
   testShutdown();
+#if defined(__linux__) && !defined(__ANDROID__)
+  testLinuxUnixSocketIpc();
+#endif
 }

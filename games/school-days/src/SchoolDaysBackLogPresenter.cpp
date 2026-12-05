@@ -44,6 +44,24 @@ TTF_Font *OpenWindowsEmojiFont(float pointSize) {
     return nullptr;
   }
   return candidate;
+#elif defined(__linux__) && !defined(__ANDROID__)
+  if (pointSize <= 0.0f)
+    return nullptr;
+  static constexpr const char *kLinuxEmojiFonts[] = {
+      "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+      "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+      "/usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf",
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+  };
+  for (const char *candidatePath : kLinuxEmojiFonts) {
+    TTF_Font *candidate = TTF_OpenFont(candidatePath, pointSize);
+    if (candidate == nullptr)
+      continue;
+    if (TTF_FontHasGlyph(candidate, 0x1F642u))
+      return candidate;
+    TTF_CloseFont(candidate);
+  }
+  return nullptr;
 #else
   (void)pointSize;
   return nullptr;

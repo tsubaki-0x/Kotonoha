@@ -9,6 +9,7 @@
 #include "SchoolDaysDiscordPresence.hpp"
 #include "SchoolDaysMobileProfile.hpp"
 #include "SchoolDaysRuntime.hpp"
+#include "SchoolDaysWindowIcon.hpp"
 #include <Kotonoha/Filesystem/StoragePaths.hpp>
 #include <Kotonoha/SchoolDaysAssetMount.hpp>
 #include <Kotonoha/components/ForcedSubtitleRenderer.hpp>
@@ -18,9 +19,15 @@
 #include <Kotonoha/mobile/StartupStage.hpp>
 #include <Kotonoha/routing/SchoolDaysGpkLanguageProfile.hpp>
 #include <Kotonoha/routing/SchoolDaysLxhPreference.hpp>
+#include <Kotonoha/routing/SchoolDaysPlatform.hpp>
 #include <Kotonoha/routing/SchoolDaysTranslationCoverage.hpp>
+#include <Kotonoha/routing/SchoolDaysUpscalingPolicy.hpp>
 #ifdef __ANDROID__
 #include <Kotonoha/mobile/DocumentMount.hpp>
+#endif
+#if KOTONOHA_SCHOOL_DAYS_IOS
+#include "../ios/SchoolDaysIOSBridge.h"
+#include <mutex>
 #endif
 #include <algorithm>
 #include <chrono>
@@ -34,10 +41,10 @@
 #include <stdexcept>
 
 namespace {
-#if defined(__ANDROID__) || defined(ANDROID)
-// Per-game Android frame pacing. This does not change script/video time (24fps)
-// or any Windows render loop, and is intentionally separate from device Hz.
-int ReadAndroidFrameLimit(const std::filesystem::path &documents) {
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
+// Per-game mobile frame pacing. This does not change script/video time (24fps)
+// or any desktop render loop, and is intentionally separate from device Hz.
+int ReadMobileFrameLimit(const std::filesystem::path &documents) {
   std::ifstream input(documents / "Kotonoha.ini");
   std::string line;
   while (std::getline(input, line)) {
@@ -49,6 +56,21 @@ int ReadAndroidFrameLimit(const std::filesystem::path &documents) {
     } catch (...) { return 0; }
   }
   return 0;
+}
+#endif
+#if (defined(_WIN32) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP) && !defined(__ANDROID__)
+bool CanShowDesktopErrorDialog() noexcept {
+  const char *driver = SDL_GetCurrentVideoDriver();
+  if (driver && (SDL_strcmp(driver, "dummy") == 0 ||
+                 SDL_strcmp(driver, "offscreen") == 0))
+    return false;
+  if (const char *env = SDL_getenv("SDL_VIDEODRIVER");
+      env && (SDL_strcmp(env, "dummy") == 0 || SDL_strcmp(env, "offscreen") == 0))
+    return false;
+  if (const char *env = SDL_getenv("SDL_VIDEO_DRIVER");
+      env && (SDL_strcmp(env, "dummy") == 0 || SDL_strcmp(env, "offscreen") == 0))
+    return false;
+  return true;
 }
 #endif
 #if defined(KOTONOHA_DISTRIBUTION_BUILD)
@@ -215,12 +237,29 @@ struct App {
   std::optional<bool> cliLxhOverride;
   std::optional<bool> launcherEffectiveLxh;
   long frames = -1;
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   int frameLimit = 0;
 #endif
+#if KOTONOHA_SCHOOL_DAYS_IOS
+  struct PendingIOSLaunch {
+    std::string directory;
+    std::string routePath;
+    std::string translationPath;
+    std::string gpkLocale;
+    std::string subtitleStylePath;
+    std::string forcedSubtitlesPath;
+    std::string assetOverlayPath;
+    bool enableLxh = false;
+    bool hasAssetOverlay = false;
+  };
+  std::mutex iosLauncherMutex;
+  bool iosLauncherActive = false;
+  bool iosLauncherQuit = false;
+  std::optional<PendingIOSLaunch> pendingIOSLaunch;
+#endif
   void start(const std::string &directory) {
-#if defined(__ANDROID__) || defined(ANDROID)
-    frameLimit = ReadAndroidFrameLimit(
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
+    frameLimit = ReadMobileFrameLimit(
         Kotonoha::preferredDocumentsDirectory("school-days"));
 #endif
     DevStartupLog("assets-open", directory);
@@ -297,7 +336,7 @@ struct App {
 #endif
     const std::filesystem::path lxhPrefRoot =
         documents.empty()
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE || defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
             ? Kotonoha::preferredDocumentsDirectory("school-days")
 #else
             ? (!options.settingsPath.empty()
@@ -406,6 +445,7 @@ struct App {
     application = std::make_unique<Application>(
         std::move(assets), route, options, documents, lxhJsonOverride,
         gpkLocale, documentPacks ? directory : std::string{});
+    SchoolDays::ApplyWindowIcon(&application->engine.GetWindow());
     if (!resolvedShaderPaths.empty() &&
         application->engine.GetSettings().upscaling.shaderFiles != resolvedShaderPaths) {
       auto live = application->engine.GetSettings();
@@ -444,14 +484,19 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
   SDL_SetLogPriorities(SDL_LOG_PRIORITY_ERROR);
 #endif
   DevStartupLog("app-init-entered");
+#if KOTONOHA_SCHOOL_DAYS_IOS && defined(KOTONOHA_DISTRIBUTION_BUILD)
+  KOTONOHA_SET_APP_METADATA("School Days HQ",
+                            "me.hirameki.kotonoha.schooldays.dist");
+#else
   KOTONOHA_SET_APP_METADATA("School Days HQ",
                             "me.hirameki.kotonoha.schooldays");
+#endif
   try {
     auto app = std::make_unique<App>();
     std::string directory;
     app->options.persistSettings = true;
     // Ruaneri's shared EngineOptions default enables desktop launchers.
-#if defined(_WIN32) && !defined(__ANDROID__)
+#if (defined(_WIN32) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP) && !defined(__ANDROID__)
     app->options.launcher = true;
 #endif
 #if defined(_WIN32) && !defined(__ANDROID__)
@@ -468,6 +513,12 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
     app->options.settings.upscaling.backend = Kotonoha::UpscaleBackend::Auto;
     app->options.settings.upscaling.preset = Kotonoha::UpscalePreset::ArtCNN;
     app->options.settings.upscaling.factor = 1.5f;
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+    Kotonoha::SchoolDaysUpscalingPolicy::LinuxDefaults(app->options.settings);
+#elif defined(SDL_PLATFORM_MACOS)
+    Kotonoha::SchoolDaysUpscalingPolicy::MacDefaults(app->options.settings);
+#elif KOTONOHA_SCHOOL_DAYS_IOS
+    Kotonoha::SchoolDaysUpscalingPolicy::IosDefaults(app->options.settings);
 #elif defined(__ANDROID__) || defined(ANDROID)
     // The physical display mode is selected separately by the Display panel.
     app->options.rendererOverride = "opengles2";
@@ -501,6 +552,8 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
     std::string catalog;
     arguments.option("--document-catalog", "FILE", "Private SAF launch catalog",
                      catalog);
+#endif
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
     arguments.option("--gpk-locale", "LOCALE",
                      "Use native translated Script/LxH GPK locale",
                      app->cliGpkLocale);
@@ -634,8 +687,8 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
     };
     if (directory.empty()) directory = rememberedValidDirectory(settings);
     if (directory.empty()) {
-#if defined(_WIN32) && !defined(__ANDROID__)
-      // Installed game folders keep Packs beside SchoolDays.exe, while the
+#if (defined(_WIN32) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP) && !defined(__ANDROID__)
+      // Installed game folders keep Packs beside the executable, while the
       // default discovery API normally starts from game-assets/. Prefer the
       // installed retail packs even if launched by a desktop shortcut whose
       // Start In folder is unrelated to the executable directory.
@@ -662,6 +715,35 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
 #endif
     DevStartupLog("data-directory-selected", directory);
     if (app->options.launcher) {
+#if KOTONOHA_SCHOOL_DAYS_IOS
+      app->iosLauncherActive = true;
+      App *rawApp = app.get();
+      SchoolDaysIOSSetGameplayOrientation(0);
+      SchoolDaysIOSPresentLauncher(
+          [](const SchoolDaysIOSLaunchRequest *req, void *userData) {
+            if (!req || !userData) return;
+            auto *target = static_cast<App *>(userData);
+            App::PendingIOSLaunch pending;
+            pending.directory = req->directory ? req->directory : "";
+            pending.routePath = req->routePath ? req->routePath : "";
+            pending.translationPath = req->translationPath ? req->translationPath : "";
+            pending.gpkLocale = req->gpkLocale ? req->gpkLocale : "";
+            pending.subtitleStylePath = req->subtitleStylePath ? req->subtitleStylePath : "";
+            pending.forcedSubtitlesPath = req->forcedSubtitlesPath ? req->forcedSubtitlesPath : "";
+            pending.assetOverlayPath = req->assetOverlayPath ? req->assetOverlayPath : "";
+            pending.enableLxh = req->enableLxh != 0;
+            pending.hasAssetOverlay = req->hasAssetOverlay != 0;
+            std::lock_guard<std::mutex> lock(target->iosLauncherMutex);
+            target->pendingIOSLaunch = std::move(pending);
+          },
+          [](void *userData) {
+            if (!userData) return;
+            auto *target = static_cast<App *>(userData);
+            std::lock_guard<std::mutex> lock(target->iosLauncherMutex);
+            target->iosLauncherQuit = true;
+          },
+          rawApp);
+#else
       // Use the same dedicated School Days launcher, not a second/parallel
       // UI. Integrated LxH is always present; the selected language controls
       // both original retail content and the appended epilogues.
@@ -669,7 +751,7 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
           settings, directory, app->route);
       app->launcher->setRetailConfigRoot(
           app->documents.empty()
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE || defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
               ? Kotonoha::preferredDocumentsDirectory("school-days")
 #else
               ? Kotonoha::resourceDirectory()
@@ -688,7 +770,11 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
         app->launcher->setLanguage(SchoolDays::Launcher::Language::CustomJson);
       }
       app->launcher->open();
+#endif
     } else {
+#if KOTONOHA_SCHOOL_DAYS_IOS
+      SchoolDaysIOSSetGameplayOrientation(1);
+#endif
       app->start(directory);
     }
     *appstate = app.release();
@@ -697,11 +783,13 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
   } catch (const std::exception &error) {
     DevStartupLog("app-init-error", error.what());
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SchoolDays initialization: %s", error.what());
-#if defined(_WIN32) && !defined(__ANDROID__)
-    // A double-clicked Windows build has no console to show the startup error.
-    (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
-                                   "School Days HQ initialization failed",
-                                   error.what(), nullptr);
+#if (defined(_WIN32) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP) && !defined(__ANDROID__)
+    if (CanShowDesktopErrorDialog())
+      (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+                                     "School Days HQ initialization failed",
+                                     error.what(), nullptr);
+#elif KOTONOHA_SCHOOL_DAYS_IOS
+    SchoolDaysIOSPresentError("School Days HQ initialization failed", error.what());
 #endif
     return SDL_APP_FAILURE;
   }
@@ -711,6 +799,12 @@ SDL_AppResult KotonohaPortCallbacks::event(void *appstate, SDL_Event *event) {
   auto *app = static_cast<App *>(appstate);
   if (!app) return SDL_APP_FAILURE;
   try {
+#if KOTONOHA_SCHOOL_DAYS_IOS
+    if (app->iosLauncherActive) {
+      if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+      return SDL_APP_CONTINUE;
+    }
+#endif
     if (!app->launcher && app->application &&
         (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
          event->type == SDL_EVENT_QUIT) &&
@@ -728,6 +822,43 @@ SDL_AppResult KotonohaPortCallbacks::iterate(void *appstate) {
   auto *app = static_cast<App *>(appstate);
   if (!app) return SDL_APP_FAILURE;
   try {
+#if KOTONOHA_SCHOOL_DAYS_IOS
+    if (app->iosLauncherActive) {
+      std::optional<App::PendingIOSLaunch> pending;
+      bool shouldQuit = false;
+      {
+        std::lock_guard<std::mutex> lock(app->iosLauncherMutex);
+        shouldQuit = app->iosLauncherQuit;
+        if (app->pendingIOSLaunch) {
+          pending = std::move(app->pendingIOSLaunch);
+          app->pendingIOSLaunch.reset();
+        }
+      }
+      if (shouldQuit) return SDL_APP_SUCCESS;
+      if (pending) {
+        app->iosLauncherActive = false;
+        SchoolDaysIOSDismissLauncher();
+        SchoolDaysIOSSetGameplayOrientation(1);
+        if (!pending->routePath.empty())
+          app->route = pending->routePath;
+        app->cliGpkLocale = pending->gpkLocale;
+        app->options.translationPath = pending->translationPath;
+        if (!pending->subtitleStylePath.empty())
+          app->options.subtitleStylePath = pending->subtitleStylePath;
+        if (!pending->forcedSubtitlesPath.empty())
+          app->options.forcedSubtitlesPath = pending->forcedSubtitlesPath;
+        app->options.assetOverlaySpecified = true;
+        app->options.assetOverlayPath =
+            pending->hasAssetOverlay ? pending->assetOverlayPath : std::string{};
+        app->options.settings.assetOverlayPath = app->options.assetOverlayPath;
+        app->launcherEffectiveLxh = pending->enableLxh;
+        app->start(pending->directory);
+      } else {
+        SDL_Delay(16);
+      }
+      return SDL_APP_CONTINUE;
+    }
+#endif
     if (app->launcher) {
       app->launcher->iterate();
       if (app->launcher->state() == SchoolDays::Launcher::State::Quit) return SDL_APP_SUCCESS;
@@ -748,13 +879,13 @@ SDL_AppResult KotonohaPortCallbacks::iterate(void *appstate) {
     }
     static bool firstFrameLogged = false;
     if (!firstFrameLogged) DevStartupLog("first-frame-entered");
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
     const Uint64 renderStartNs = SDL_GetTicksNS();
 #endif
     const auto result = app->application->engine.Iterate();
     if (result == SDL_APP_CONTINUE)
       app->application->presence.update(app->application->runtime);
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
     if (result == SDL_APP_CONTINUE && app->frameLimit > 0) {
       const Uint64 elapsed = SDL_GetTicksNS() - renderStartNs;
       const Uint64 targetNs = Uint64{1000000000} / app->frameLimit;
@@ -775,13 +906,13 @@ SDL_AppResult KotonohaPortCallbacks::iterate(void *appstate) {
   } catch (const std::exception &error) {
     DevStartupLog("frame-error", error.what());
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SchoolDays frame: %s", error.what());
-#if defined(_WIN32) && !defined(__ANDROID__)
-    // Starting the game from the launcher happens in SDL_AppIterate, not
-    // SDL_AppInit. A GUI-subsystem distribution has no visible stderr, so a
-    // failed language/GPK mount otherwise looks like Play simply closed it.
-    (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
-                                   "School Days HQ could not start",
-                                   error.what(), nullptr);
+#if (defined(_WIN32) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP) && !defined(__ANDROID__)
+    if (CanShowDesktopErrorDialog())
+      (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+                                     "School Days HQ could not start",
+                                     error.what(), nullptr);
+#elif KOTONOHA_SCHOOL_DAYS_IOS
+    SchoolDaysIOSPresentError("School Days HQ could not start", error.what());
 #endif
     return SDL_APP_FAILURE;
   }
