@@ -27,15 +27,50 @@ std::string TrimAscii(std::string_view value) {
   return std::string(value.substr(begin, end - begin));
 }
 
+bool AsciiEqualsIgnoreCase(std::string_view a, std::string_view b) {
+  if (a.size() != b.size())
+    return false;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(a[i])) !=
+        std::tolower(static_cast<unsigned char>(b[i])))
+      return false;
+  }
+  return true;
+}
+
+std::filesystem::path FindChildCaseInsensitive(
+    const std::filesystem::path &dir, std::string_view name, bool expectDir) {
+  std::error_code ec;
+  const auto exact = dir / name;
+  if (expectDir ? (std::filesystem::is_directory(exact, ec) && !ec)
+                : (std::filesystem::is_regular_file(exact, ec) && !ec))
+    return exact;
+  ec.clear();
+  if (!std::filesystem::is_directory(dir, ec) || ec)
+    return {};
+  for (std::filesystem::directory_iterator it(
+           dir, std::filesystem::directory_options::skip_permission_denied, ec),
+       end;
+       it != end && !ec; it.increment(ec)) {
+    std::error_code entryEc;
+    const bool matchesType =
+        expectDir ? (it->is_directory(entryEc) && !entryEc)
+                  : (it->is_regular_file(entryEc) && !entryEc);
+    if (matchesType &&
+        AsciiEqualsIgnoreCase(it->path().filename().string(), name))
+      return it->path();
+  }
+  return {};
+}
+
 std::filesystem::path ResolvePacksDir(
     const std::filesystem::path &gameOrPacksRoot) {
-  std::filesystem::path packs = gameOrPacksRoot;
-  std::error_code ec;
-  if (!std::filesystem::is_regular_file(packs / "BGM.GPK", ec)) {
-    ec.clear();
-    packs /= "Packs";
-  }
-  return packs;
+  if (!FindChildCaseInsensitive(gameOrPacksRoot, "BGM.GPK", false).empty())
+    return gameOrPacksRoot;
+  if (auto packs = FindChildCaseInsensitive(gameOrPacksRoot, "Packs", true);
+      !packs.empty())
+    return packs;
+  return gameOrPacksRoot / "Packs";
 }
 
 } // namespace
@@ -141,9 +176,8 @@ SchoolDaysLxhPreference::Availability SchoolDaysLxhPreference::ProbePack(
       return result;
     }
     const auto packs = ResolvePacksDir(gameOrPacksRoot);
-    lxhPath = packs / "LxH.GPK";
-    std::error_code ec;
-    result.packPresent = std::filesystem::is_regular_file(lxhPath, ec) && !ec;
+    lxhPath = FindChildCaseInsensitive(packs, "LxH.GPK", false);
+    result.packPresent = !lxhPath.empty();
   }
   if (!result.packPresent) {
     result.reason = "Packs/LxH.GPK is not installed";

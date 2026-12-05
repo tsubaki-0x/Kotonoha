@@ -739,6 +739,43 @@ bool ClearSchoolDaysTranslatedGpks(std::string *error) {
   return true;
 }
 
+std::filesystem::path FindChildCaseInsensitive(
+    const std::filesystem::path &dir, std::string_view name, bool expectDir) {
+  std::error_code ec;
+  const auto exact = dir / name;
+  if (expectDir ? (std::filesystem::is_directory(exact, ec) && !ec)
+                : (std::filesystem::is_regular_file(exact, ec) && !ec))
+    return exact;
+  ec.clear();
+  if (!std::filesystem::is_directory(dir, ec) || ec)
+    return {};
+  for (std::filesystem::directory_iterator it(
+           dir, std::filesystem::directory_options::skip_permission_denied, ec),
+       end;
+       it != end && !ec; it.increment(ec)) {
+    std::error_code entryEc;
+    const bool matchesType =
+        expectDir ? (it->is_directory(entryEc) && !entryEc)
+                  : (it->is_regular_file(entryEc) && !entryEc);
+    if (!matchesType)
+      continue;
+    const std::string actual = it->path().filename().string();
+    if (actual.size() != name.size())
+      continue;
+    bool eq = true;
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+      if (std::tolower(static_cast<unsigned char>(actual[i])) !=
+          std::tolower(static_cast<unsigned char>(name[i]))) {
+        eq = false;
+        break;
+      }
+    }
+    if (eq)
+      return it->path();
+  }
+  return {};
+}
+
 bool MountSchoolDaysRetailGpks(
     const std::filesystem::path &gameOrPacksRoot, std::string *error,
     std::shared_ptr<const Filesystem::IMount> source,
@@ -748,10 +785,11 @@ bool MountSchoolDaysRetailGpks(
   if (lxhStatus != nullptr)
     *lxhStatus = {};
   std::filesystem::path packs = gameOrPacksRoot;
-  std::error_code ec;
-  if (!source && !std::filesystem::is_regular_file(packs / "BGM.GPK", ec)) {
-    ec.clear();
-    packs /= "Packs";
+  if (!source && FindChildCaseInsensitive(packs, "BGM.GPK", false).empty()) {
+    if (auto sub = FindChildCaseInsensitive(packs, "Packs", true); !sub.empty())
+      packs = std::move(sub);
+    else
+      packs /= "Packs";
   }
 
   std::optional<SchoolDaysTranslatedGpkSelection> requested;
@@ -784,8 +822,11 @@ bool MountSchoolDaysRetailGpks(
   if (wantLxh) {
     auto candidateLxh = std::make_shared<SchoolDaysGpkArchive>();
     std::string lxhProblem;
-    const auto lxhPath =
-        source ? std::filesystem::path("LxH.GPK") : packs / "LxH.GPK";
+    std::filesystem::path lxhPath =
+        source ? std::filesystem::path("LxH.GPK")
+               : FindChildCaseInsensitive(packs, "LxH.GPK", false);
+    if (!source && lxhPath.empty())
+      lxhPath = packs / "LxH.GPK";
     bool validLxh = candidateLxh->Open(lxhPath, &lxhProblem, source);
     if (!validLxh) {
       lxhProblem = "Packs/LxH.GPK missing or invalid: " + lxhProblem;

@@ -55,33 +55,22 @@ function(kotonoha_library_is_deployable candidate out)
     set(${out} ${_accepted} PARENT_SCOPE)
 endfunction()
 
-# Packaged shared targets must not depend on a special vcpkg configuration:
-# SDL3, SDL_ttf, ImGui and KotonohaEngine are built from CMake source too.
-# Copy direct built-target binaries independently of dependency discovery;
-# a linked library can otherwise be skipped due to host search/RPATH rules.
-foreach(_built IN LISTS CMAKE_SHARED_LIBRARIES)
-    if(NOT EXISTS "${_built}")
-        message(FATAL_ERROR
-            "[Kotonoha] CMake shared target is missing: ${_built}")
-    endif()
-    get_filename_component(_filename "${_built}" NAME)
-    if(WIN32 AND _filename MATCHES "\\.dll$")
-        file(COPY "${_built}" DESTINATION "${LIBRARY_DIR}")
-    elseif(APPLE AND (_filename MATCHES "\\.dylib$" OR
-                       _filename MATCHES "\\.so$"))
-        file(COPY "${_built}" DESTINATION "${LIBRARY_DIR}"
-            FOLLOW_SYMLINK_CHAIN)
-    elseif(UNIX AND (_filename MATCHES "\\.so($|\\.)" OR
-                      _filename MATCHES "\\.dylib$"))
-        file(COPY "${_built}" DESTINATION "${LIBRARY_DIR}"
-            FOLLOW_SYMLINK_CHAIN)
-    endif()
-endforeach()
-
 # On Windows, DLLs belong next to the executable rather than in libs/.
 # This works with ordinary CMake builds and with vcpkg/MinGW/Ninja; it
 # also avoids TARGET_RUNTIME_DLLS (introduced only in CMake 3.21).
 if(WIN32)
+    # Copy direct built-target binaries independently of dependency discovery;
+    # a linked library can otherwise be skipped due to host search/RPATH rules.
+    foreach(_built IN LISTS CMAKE_SHARED_LIBRARIES)
+        if(NOT EXISTS "${_built}")
+            message(FATAL_ERROR
+                "[Kotonoha] CMake shared target is missing: ${_built}")
+        endif()
+        get_filename_component(_filename "${_built}" NAME)
+        if(_filename MATCHES "\\.dll$")
+            file(COPY "${_built}" DESTINATION "${LIBRARY_DIR}")
+        endif()
+    endforeach()
     file(GET_RUNTIME_DEPENDENCIES
         EXECUTABLES "${EXECUTABLE}"
         DIRECTORIES ${SEARCH_DIRS}
@@ -151,8 +140,12 @@ set(post_exclude
         ".*/libxpc\\..*"
         ".*/libdispatch\\..*")
 
+# Walk both the executable and all CMake-built shared targets (such as
+# libkotonoha.so) so transitive vcpkg dependencies (FFmpeg, libass, etc.) are
+# always discovered even if an earlier build already staged libs/ under outputs/.
 file(GET_RUNTIME_DEPENDENCIES
         EXECUTABLES "${EXECUTABLE}"
+        LIBRARIES ${CMAKE_SHARED_LIBRARIES}
         DIRECTORIES ${SEARCH_DIRS}
         PRE_EXCLUDE_REGEXES ${pre_exclude}
         POST_EXCLUDE_REGEXES ${post_exclude}
