@@ -12,6 +12,9 @@ add_executable(SchoolDaysEmbeddedAssetsTest SchoolDaysEmbeddedAssetsTest.cpp)
 target_link_libraries(SchoolDaysEmbeddedAssetsTest PRIVATE school_days)
 add_test(NAME SchoolDays.EmbeddedAssets COMMAND SchoolDaysEmbeddedAssetsTest
     "${KOTONOHA_SCHOOL_DAYS_RUNTIME_ASSETS_SOURCE}")
+add_executable(SchoolDaysEmbeddedBinaryTest SchoolDaysEmbeddedBinaryTest.cpp)
+target_link_libraries(SchoolDaysEmbeddedBinaryTest PRIVATE school_days)
+add_test(NAME SchoolDays.EmbeddedBinaryNoop COMMAND SchoolDaysEmbeddedBinaryTest)
 if(WIN32)
     set_tests_properties(SchoolDays.EmbeddedAssets PROPERTIES
         ENVIRONMENT_MODIFICATION

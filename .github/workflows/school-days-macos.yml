@@ -1,0 +1,230 @@
+name: School Days HQ clean macOS packages
+
+on:
+  push:
+    branches:
+      - 'work/school-days-linux-ios-dev'
+      - 'work/school-days-linux-ios-dist'
+      - 'build/school-days-macos-dev-*'
+      - 'build/school-days-macos-dist-*'
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: School Days build variant
+        required: true
+        type: choice
+        options:
+          - DEV
+          - DIST
+        default: DEV
+
+permissions:
+  contents: read
+
+concurrency:
+  group: school-days-macos-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.variant || 'auto' }}
+  cancel-in-progress: false
+
+jobs:
+  school-days:
+    name: School Days macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            triplet: macos-arm64-vcpkg
+          - arch: x86_64
+            runner: macos-15-intel
+            triplet: macos-amd64-vcpkg
+    env:
+      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-macos-dist-'))) && 'DIST' || 'DEV' }}
+      SD_DISTRIBUTION: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-macos-dist-'))) && 'ON' || 'OFF' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install native build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          brew install cmake ninja pkg-config nasm yasm autoconf autoconf-archive automake libtool
+          tools_dir="$RUNNER_TEMP/kotonoha-gnu-tools"
+          mkdir -p "$tools_dir"
+          ln -s "$(brew --prefix libtool)/bin/glibtoolize" "$tools_dir/libtoolize"
+          echo "$tools_dir" >> "$GITHUB_PATH"
+          git clone --quiet https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --quiet 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          triplet="$GITHUB_WORKSPACE/vcpkg-overlays/triplets/${{ matrix.triplet }}.cmake"
+          test -f "$triplet"
+          grep -Fq 'set(VCPKG_LIBRARY_LINKAGE dynamic)' "$triplet"
+          grep -Fq 'set(CMAKE_OSX_DEPLOYMENT_TARGET 15.0)' "$triplet"
+
+      - name: Restore macOS vcpkg binary dependency archives
+        id: macos-deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-binary-cache/macos
+          key: kotonoha-deps-v2-macos-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**', 'vcpkg-overlays/triplets/**') }}
+          restore-keys: |
+            kotonoha-deps-v2-macos-${{ matrix.triplet }}-
+
+      - name: Configure School Days macOS (${{ env.SD_VARIANT }} / ${{ matrix.arch }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vcpkg-binary-cache/macos
+          export VCPKG_BINARY_SOURCES="clear;files,$GITHUB_WORKSPACE/vcpkg-binary-cache/macos,readwrite"
+          cmake -S . -B build-school-days -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DVCPKG_MANIFEST_FEATURES=sdl-vcpkg \
+            -DKOTONOHA_SDL_PROVIDER=VCPKG \
+            -DVCPKG_OVERLAY_PORTS="$GITHUB_WORKSPACE/vcpkg-overlays/ports" \
+            -DVCPKG_OVERLAY_TRIPLETS="$GITHUB_WORKSPACE/vcpkg-overlays/triplets" \
+            -DKOTONOHA_BUILD_ALL=OFF -DKOTONOHA_BUILD_SCHOOL_DAYS=ON \
+            -DKOTONOHA_BUILD_MACOS_BUNDLES=ON \
+            -DKOTONOHA_ENABLE_UPSCALER=ON \
+            -DKOTONOHA_DISTRIBUTION_BUILD="$SD_DISTRIBUTION" \
+            -DKOTONOHA_DEV_CONTROL=OFF \
+            -DKOTONOHA_ENABLE_PLAYER_DUBBING=OFF \
+            -DKOTONOHA_BUNDLE_LOCAL_GAME_ASSETS=OFF \
+            -DKOTONOHA_CPACK_INCLUDE_GAME_ASSETS=OFF \
+            -DBUILD_TESTING=ON
+          grep -q '^METALFX_FRAMEWORK:FILEPATH=.*MetalFX.framework' build-school-days/CMakeCache.txt
+
+      - name: Save macOS vcpkg binary dependency archives
+        if: steps.macos-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-binary-cache/macos
+          key: kotonoha-deps-v2-macos-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**', 'vcpkg-overlays/triplets/**') }}
+
+      - name: Build native app and focused synthetic tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          extra_targets=""
+          if [ "$SD_VARIANT" = "DIST" ]; then
+            extra_targets="SchoolDaysDistDebugAbsenceTest"
+          fi
+          cmake --build build-school-days --parallel 3 --target \
+            SchoolDays SchoolDaysEmbeddedBinaryTest SchoolDaysLogoTest \
+            KotonohaCommandLineTests KotonohaUpscalerPolicyTests \
+            KotonohaDirectoryTests KotonohaPendingRestartTests \
+            SchoolDaysGpkLanguageProfileTest SchoolDaysTranslationLayoutTest \
+            SchoolDaysLauncherTest SchoolDaysDisplayPolicyTest \
+            SchoolDaysConfigMenuDisplayTest SchoolDaysOverlaySelectionTest \
+            $extra_targets
+
+      - name: Verify native architecture and linked graphics frameworks
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=build-school-days/outputs/SchoolDays.app
+          exe="$app/Contents/MacOS/SchoolDays"
+          engine="$app/Contents/Frameworks/libkotonoha.dylib"
+          test -d "$app/Contents/Frameworks"
+          test -f "$engine"
+          test "$(lipo -archs "$exe")" = "${{ matrix.arch }}"
+          test "$(lipo -archs "$engine")" = "${{ matrix.arch }}"
+          otool -L "$exe" | tee "$RUNNER_TEMP/schooldays-libraries.txt"
+          otool -L "$engine" | tee "$RUNNER_TEMP/kotonoha-libraries.txt"
+          grep -q 'MetalFX.framework' "$RUNNER_TEMP/kotonoha-libraries.txt"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          vtool -show-build "$exe" | tee "$RUNNER_TEMP/schooldays-build-version.txt"
+          grep -Fq 'minos 15.0' "$RUNNER_TEMP/schooldays-build-version.txt"
+
+      - name: Run focused synthetic tests (no retail assets)
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: >-
+          ctest --test-dir build-school-days
+          -R '^(Kotonoha[.](CommandLine|UpscalerPolicy|BundleLayout[.]SchoolDays|Directories|PendingRestart)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss|OverlaySelection|DistDebugAbsence|EmbeddedBinaryNoop|Logo)|SchoolDays(LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
+          --output-on-failure --no-tests=error
+
+      - name: Verify Mach-O KTNH_ASSETS_V1 embedding & Apple codesign reseal
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/macos-embed-check"
+          rm -rf "$work"
+          mkdir -p "$work/synth-assets" "$work/synth-overlay/System/Option" "$work/run"
+          printf 'KTNH_EMBED_OK\n' > "$work/synth-assets/synthetic-marker.txt"
+          printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' > "$work/synth-assets/SchoolDaysHQ-Launcher.png"
+          printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' > "$work/synth-assets/SchoolDays.png"
+          printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' > "$work/synth-overlay/System/Option/Option_Display.png"
+          printf 'CMAP' > "$work/synth-overlay/System/Option/Option_Display.cmap"
+
+          # 1. Verify standalone Mach-O binary embeds, ad-hoc signs, and reads its own pack.
+          cp -f build-school-days/bin/SchoolDaysEmbeddedBinaryTest "$work/run/SchoolDaysEmbeddedBinaryTest"
+          codesign --force --sign - "$work/run/SchoolDaysEmbeddedBinaryTest"
+          python3 tools/embed_executable_assets.py --format macho \
+            --target "$work/run/SchoolDaysEmbeddedBinaryTest" \
+            --assets "$work/synth-assets" \
+            --overlay "$work/synth-overlay"
+          codesign --verify --strict --verbose=4 "$work/run/SchoolDaysEmbeddedBinaryTest"
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+            "$work/run/SchoolDaysEmbeddedBinaryTest" --expect-embedded
+
+          # 2. Verify full SchoolDays.app bundle: embed assets inside Mach-O, remove
+          #    Resources/assets/, replace icon.icns, reseal CodeResources + ad-hoc LC_CODE_SIGNATURE,
+          #    verify with REAL Apple `codesign --verify --deep --strict`, and launch --help.
+          ditto build-school-days/outputs/SchoolDays.app "$work/run/SchoolDays.app"
+          python3 tools/embed_executable_assets.py --format macos-app \
+            --target "$work/run/SchoolDays.app" \
+            --assets "$work/synth-assets" \
+            --overlay "$work/synth-overlay" \
+            --icon-source assets/SchoolDays.ico
+          test ! -d "$work/run/SchoolDays.app/Contents/Resources/assets"
+          codesign --verify --deep --strict --verbose=4 "$work/run/SchoolDays.app"
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+            "$work/run/SchoolDays.app/Contents/MacOS/SchoolDays" --help > "$work/help.txt"
+          if [ "$SD_VARIANT" = "DIST" ]; then
+            if grep -Eq -- '(--node|--dump-ktrf|--mcp|--log)' "$work/help.txt"; then
+              echo "DEV-only CLI option leaked into macOS DIST --help" >&2
+              exit 1
+            fi
+          fi
+          echo "macOS Mach-O embedded assets + Apple codesign verification passed (${{ matrix.arch }})"
+
+      - name: Package signed native macOS application (clean)
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=build-school-days/outputs/SchoolDays.app
+          rm -rf package release
+          mkdir -p package/game-assets package/licenses release
+          cp games/school-days/game-assets/school-days-hq.ktnroute package/game-assets/
+          cp games/school-days/game-assets/styles.ass package/game-assets/
+          cp LICENSE THIRD_PARTY_NOTICES.md package/licenses/
+          cp assets/Anime4K/LICENSE-Anime4K.txt assets/ArtCNN/LICENSE-ArtCNN.txt package/licenses/
+          ditto "$app" package/SchoolDays.app
+          if find package -type f \( -iname '*.gpk' -o -iname '*.wmv' -o -iname '*.ors' \) | grep -q .; then
+            echo 'Unexpected commercial game data in clean package' >&2
+            exit 1
+          fi
+          codesign --verify --deep --strict package/SchoolDays.app
+          zip="SchoolDaysHQ-macOS-${SD_VARIANT}-${{ matrix.arch }}-clean.zip"
+          ditto -c -k --sequesterRsrc package "release/$zip"
+          ditto -x -k "release/$zip" "$RUNNER_TEMP/package-check"
+          codesign --verify --deep --strict "$RUNNER_TEMP/package-check/SchoolDays.app"
+          (cd release && shasum -a 256 "$zip" > "$zip.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SchoolDaysHQ-macOS-${{ env.SD_VARIANT }}-${{ matrix.arch }}-clean
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14

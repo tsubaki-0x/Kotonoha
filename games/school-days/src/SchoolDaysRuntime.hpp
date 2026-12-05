@@ -139,7 +139,9 @@ class Runtime final : public Kotonoha::Runtime {
   std::unique_ptr<Kotonoha::MediaPlayer> titleMovie;
   std::unique_ptr<Subtitles> subtitles;
   std::unique_ptr<GameScene> gameScene;
+#if !defined(KOTONOHA_DISTRIBUTION_BUILD)
   std::unique_ptr<Kotonoha::SplashScreen> engineSplash;
+#endif
   std::unique_ptr<LogoSplash> logoSplash;
   // Engine fallbacks when the retail System artwork is unavailable.
   std::unique_ptr<Kotonoha::VNSaveMenu> saveMenu;
@@ -481,8 +483,10 @@ class Runtime final : public Kotonoha::Runtime {
 public:
 #if defined(KOTONOHA_DISTRIBUTION_BUILD)
   static constexpr bool GenericDialogueHistoryCompiled = false;
+  static constexpr bool EngineSplashCompiled = false;
 #else
   static constexpr bool GenericDialogueHistoryCompiled = true;
+  static constexpr bool EngineSplashCompiled = true;
 #endif
 #if KOTONOHA_SCHOOL_DAYS_MOBILE && !defined(KOTONOHA_DISTRIBUTION_BUILD)
   static constexpr bool AndroidExtraMenuButtonCompiled = true;
