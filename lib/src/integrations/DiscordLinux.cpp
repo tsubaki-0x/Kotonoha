@@ -230,7 +230,9 @@ private:
     const int ready = ::poll(&pfd, 1, 0);
     if (ready < 0)
       return errno == EINTR;
-    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+    if (pfd.revents & (POLLERR | POLLNVAL))
+      return false;
+    if ((pfd.revents & POLLHUP) && !(pfd.revents & POLLIN))
       return false;
     if (ready == 0)
       return true;
