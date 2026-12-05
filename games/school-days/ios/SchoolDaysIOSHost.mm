@@ -15,6 +15,7 @@
 #include <Kotonoha/routing/SchoolDaysTitleProfile.hpp>
 #include <SDL3/SDL.h>
 
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -73,16 +74,27 @@ void configureAudioSessionOnce() {
 }
 
 // Plays retail TitleBGM directly from user-authorized Packs/Ini.GPK + BGM.GPK
-// using shared C++ GPK/FFmpeg decoding, mirroring Android SchoolDaysTitleBgmPlayer.
+// using shared C++ GPK/FFmpeg decoding on a background queue, mirroring Android
+// SchoolDaysTitleBgmPlayer without blocking the SwiftUI main thread.
 struct LauncherBgmPlayer {
   AVAudioEngine *engine = nil;
   AVAudioPlayerNode *node = nil;
   AVAudioPCMBuffer *buffer = nil;
+  dispatch_queue_t decodeQueue = nil;
   std::string loadedRoot;
+  std::string loadingRoot;
+  std::uint64_t generation = 0;
   bool wantsPlaying = false;
   bool inBackground = false;
   id bgObserver = nil;
   id fgObserver = nil;
+
+  void ensureQueue() {
+    if (!decodeQueue) {
+      decodeQueue = dispatch_queue_create(
+          "me.hirameki.kotonoha.schooldays.launcherbgm", DISPATCH_QUEUE_SERIAL);
+    }
+  }
 
   void installLifecycleObservers() {
     if (bgObserver)
@@ -112,7 +124,9 @@ struct LauncherBgmPlayer {
   }
 
   void stopAndRelease() {
+    ++generation;
     wantsPlaying = false;
+    loadingRoot.clear();
     if (node) {
       [node stop];
       node = nil;
@@ -125,19 +139,14 @@ struct LauncherBgmPlayer {
     loadedRoot.clear();
   }
 
-  bool loadFromRoot(const std::string &root) {
-    if (root.empty())
-      return false;
-    if (root == loadedRoot && buffer != nil)
-      return true;
-    stopAndRelease();
+  static AVAudioPCMBuffer *decodePcmBuffer(const std::string &root) {
     try {
       SchoolDays::Assets assets{std::filesystem::path(root)};
       Kotonoha::SchoolDaysEndBackgroundResolver::Profile profile;
       std::string error;
       if (!Kotonoha::SchoolDaysTitleProfile::Load(
               assets.root().string(), &profile, &error))
-        return false;
+        return nil;
       std::vector<Uint8> oggBytes;
       try {
         oggBytes = assets.read(assets.resolve(profile.titleBgmStem + "_loop.ogg"));
@@ -148,29 +157,29 @@ struct LauncherBgmPlayer {
       if (!Kotonoha::MediaDecoder::tryDecodeAudio(oggBytes, clip) ||
           clip.data.empty() || clip.spec.format != SDL_AUDIO_F32 ||
           clip.spec.channels <= 0 || clip.spec.freq <= 0)
-        return false;
+        return nil;
 
       const AVAudioChannelCount channels =
           static_cast<AVAudioChannelCount>(clip.spec.channels);
       const std::size_t bytesPerFrame =
           static_cast<std::size_t>(channels) * sizeof(float);
       if (bytesPerFrame == 0 || clip.data.size() < bytesPerFrame)
-        return false;
+        return nil;
       const AVAudioFrameCount frames =
           static_cast<AVAudioFrameCount>(clip.data.size() / bytesPerFrame);
       AVAudioFormat *fmt = [[AVAudioFormat alloc]
           initStandardFormatWithSampleRate:static_cast<double>(clip.spec.freq)
                                   channels:channels];
       if (!fmt)
-        return false;
+        return nil;
       AVAudioPCMBuffer *pcm =
           [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:frames];
       if (!pcm)
-        return false;
+        return nil;
       pcm.frameLength = frames;
       float *const *channelData = pcm.floatChannelData;
       if (!channelData)
-        return false;
+        return nil;
       const Uint8 *raw = clip.data.data();
       for (AVAudioFrameCount f = 0; f < frames; ++f) {
         for (AVAudioChannelCount c = 0; c < channels; ++c) {
@@ -181,27 +190,47 @@ struct LauncherBgmPlayer {
           channelData[c][f] = sample;
         }
       }
-
-      engine = [[AVAudioEngine alloc] init];
-      node = [[AVAudioPlayerNode alloc] init];
-      [engine attachNode:node];
-      [engine connect:node to:engine.mainMixerNode format:fmt];
-      node.volume = 0.60f;
-      buffer = pcm;
-      loadedRoot = root;
-      [node scheduleBuffer:buffer
-                    atTime:nil
-                   options:AVAudioPlayerNodeBufferLoops
-         completionHandler:nil];
-      return true;
+      return pcm;
     } catch (...) {
-      stopAndRelease();
-      return false;
+      return nil;
+    }
+  }
+
+  void attachAndPlay(const std::string &root, AVAudioPCMBuffer *pcm) {
+    if (node) {
+      [node stop];
+      node = nil;
+    }
+    if (engine) {
+      [engine stop];
+      engine = nil;
+    }
+    buffer = pcm;
+    loadedRoot = root;
+    loadingRoot.clear();
+    if (!pcm)
+      return;
+    engine = [[AVAudioEngine alloc] init];
+    node = [[AVAudioPlayerNode alloc] init];
+    [engine attachNode:node];
+    [engine connect:node to:engine.mainMixerNode format:pcm.format];
+    node.volume = 0.60f;
+    [node scheduleBuffer:buffer
+                  atTime:nil
+                 options:AVAudioPlayerNodeBufferLoops
+       completionHandler:nil];
+    if (wantsPlaying && !inBackground) {
+      NSError *err = nil;
+      if (!engine.isRunning && ![engine startAndReturnError:&err])
+        return;
+      if (!node.isPlaying)
+        [node play];
     }
   }
 
   void update(const std::string &root, bool enabled) {
     installLifecycleObservers();
+    ensureQueue();
     wantsPlaying = enabled;
     if (!enabled || root.empty()) {
       if (node && node.isPlaying)
@@ -210,15 +239,29 @@ struct LauncherBgmPlayer {
         stopAndRelease();
       return;
     }
-    if (!loadFromRoot(root))
+    if (root == loadedRoot && buffer != nil && engine && node) {
+      if (!inBackground) {
+        NSError *err = nil;
+        if (!engine.isRunning && ![engine startAndReturnError:&err])
+          return;
+        if (!node.isPlaying)
+          [node play];
+      }
       return;
-    if (inBackground)
+    }
+    if (root == loadingRoot)
       return;
-    NSError *err = nil;
-    if (!engine.isRunning && ![engine startAndReturnError:&err])
-      return;
-    if (!node.isPlaying)
-      [node play];
+    const std::uint64_t gen = ++generation;
+    loadingRoot = root;
+    std::string rootCopy = root;
+    dispatch_async(decodeQueue, ^{
+      AVAudioPCMBuffer *pcm = decodePcmBuffer(rootCopy);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (generation != gen)
+          return;
+        attachAndPlay(rootCopy, pcm);
+      });
+    });
   }
 };
 

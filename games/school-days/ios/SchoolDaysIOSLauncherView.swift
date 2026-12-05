@@ -620,6 +620,12 @@ struct SchoolDaysIOSLauncherView: View {
     }
 }
 
+private final class PortraitHostingController<Content: View>: UIHostingController<Content> {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
+    override var shouldAutorotate: Bool { false }
+}
+
 @MainActor
 @objc(SchoolDaysIOSLauncherPresenter)
 public final class SchoolDaysIOSLauncherPresenter: NSObject {
@@ -654,7 +660,7 @@ public final class SchoolDaysIOSLauncherPresenter: NSObject {
         model.onQuit = onQuit
         state = model
 
-        let controller = UIHostingController(rootView: SchoolDaysIOSLauncherView(state: model))
+        let controller = PortraitHostingController(rootView: SchoolDaysIOSLauncherView(state: model))
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
             window = UIWindow(windowScene: scene)

@@ -4274,6 +4274,10 @@ void Runtime::activateDesktopDisplayControl(int control) {
     break;
   }
   case 10: {
+#if KOTONOHA_SCHOOL_DAYS_IOS
+    setStatus("iOS uses Metal / MetalFX (GLSL shaders are not used on iOS)");
+    break;
+#endif
     // Only the player's current quality group opens by default. Other groups
     // are three expandable folders, not a single flat list of 15 presets.
     // Keep the native OpenGL compatibility check when selecting a leaf.
@@ -4308,6 +4312,10 @@ void Runtime::activateDesktopDisplayControl(int control) {
   }
   case 11:
   case 12:
+#if KOTONOHA_SCHOOL_DAYS_IOS
+    setStatus("iOS uses Metal / MetalFX (GLSL shaders are not used on iOS)");
+    break;
+#endif
     // A directory or a single file can be pasted here. The selected folder is
     // then exposed as a distinct expandable group inside Shader preset.
     desktopDisplayPathEdit = desktopShaderDirectory.empty()
@@ -4932,7 +4940,7 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
     if (choice < 0 || choice >= count) return;
     if (popup == DesktopDisplayPopup::Resolution) {
       const auto &chosen = desktopDisplayModes[static_cast<size_t>(choice)];
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
       desktopDisplayDraft.mode = Kotonoha::WindowMode::Borderless;
       desktopDisplayDraft.fullscreenWidth = chosen.width;
       desktopDisplayDraft.fullscreenHeight = chosen.height;
@@ -5173,7 +5181,7 @@ bool Runtime::displayPanelOpen() const {
 
 bool Runtime::applyDisplayAspectPreference() {
   if (!engine) return false;
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   displayAspectPreference = 2;
   refreshDisplayProjection();
   return true;
