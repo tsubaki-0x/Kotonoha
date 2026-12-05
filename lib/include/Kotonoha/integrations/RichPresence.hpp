@@ -34,9 +34,18 @@ std::unique_ptr<PresenceTransport> discordAndroid(std::string applicationId,
                                                   std::string applicationName);
 #endif
 
+#ifdef KOTONOHA_IOS_DISCORD_RPC
+bool iosPresenceAvailable() noexcept;
+std::unique_ptr<PresenceTransport> discordIOS(std::string applicationId,
+                                              std::string largeImage,
+                                              std::string applicationName);
+#endif
+
 inline bool platformPresenceAvailable() noexcept {
 #ifdef KOTONOHA_ANDROID_DISCORD_RPC
   return androidPresenceAvailable();
+#elif defined(KOTONOHA_IOS_DISCORD_RPC)
+  return iosPresenceAvailable();
 #else
   return desktopPresenceAvailable();
 #endif
@@ -48,6 +57,9 @@ inline std::unique_ptr<PresenceTransport> discordPlatform(
 #ifdef KOTONOHA_ANDROID_DISCORD_RPC
   return discordAndroid(std::move(applicationId), std::move(largeImage),
                         std::move(applicationName));
+#elif defined(KOTONOHA_IOS_DISCORD_RPC)
+  return discordIOS(std::move(applicationId), std::move(largeImage),
+                    std::move(applicationName));
 #else
   (void)applicationName;
   return discordDesktop(std::move(applicationId), std::move(largeImage));

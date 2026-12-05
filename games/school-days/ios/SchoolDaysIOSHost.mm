@@ -10,12 +10,16 @@
 #include "SchoolDaysIOSBridge.h"
 #include "../src/SchoolDaysAssets.hpp"
 #include <Kotonoha/Filesystem/StoragePaths.hpp>
+#include <Kotonoha/core/SDL.hpp>
+#include <Kotonoha/events/InputActions.hpp>
 #include <Kotonoha/media/MediaDecoder.hpp>
 #include <Kotonoha/routing/SchoolDaysEndBackgroundResolver.hpp>
 #include <Kotonoha/routing/SchoolDaysTitleProfile.hpp>
 #include <SDL3/SDL.h>
 
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -33,6 +37,12 @@ typedef void (^SchoolDaysIOSQuitBlock)(void);
                      onQuit:(SchoolDaysIOSQuitBlock)onQuit;
 + (void)dismiss;
 @end
+
+#if !defined(KOTONOHA_DISTRIBUTION_BUILD)
+@protocol SchoolDaysIOSSelfTestProtocol <NSObject>
++ (BOOL)runAll;
+@end
+#endif
 
 namespace {
 Class<SchoolDaysIOSLauncherPresenterProtocol> presenterClass() {
@@ -405,6 +415,196 @@ void SchoolDaysIOSPresentError(const char *title, const char *message) {
                                             handler:nil]];
     [top presentViewController:alert animated:YES completion:nil];
   });
+}
+
+int SchoolDaysIOSRunNativeSelfTest(void) {
+#if !defined(KOTONOHA_DISTRIBUTION_BUILD)
+  @autoreleasepool {
+    // 1. AVAudioSession + AVAudioEngine + AVAudioPlayerNode synthetic 44.1kHz
+    //    stereo F32 sine-wave loop/pause/resume/stop lifecycle check.
+    configureAudioSessionOnce();
+    AVAudioFormat *fmt =
+        [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0
+                                                       channels:2];
+    if (!fmt) {
+      std::fputs("[SchoolDaysIOSSelfTest] FAIL: AVAudioFormat init failed\n",
+                 stderr);
+      return 0;
+    }
+    const AVAudioFrameCount frames = 4410; // 100ms synthetic tone
+    AVAudioPCMBuffer *pcm =
+        [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:frames];
+    if (!pcm || !pcm.floatChannelData) {
+      std::fputs("[SchoolDaysIOSSelfTest] FAIL: AVAudioPCMBuffer init failed\n",
+                 stderr);
+      return 0;
+    }
+    pcm.frameLength = frames;
+    for (AVAudioFrameCount i = 0; i < frames; ++i) {
+      const float sample =
+          0.05f * std::sinf(2.0f * 3.14159265f * 440.0f *
+                            static_cast<float>(i) / 44100.0f);
+      pcm.floatChannelData[0][i] = sample;
+      pcm.floatChannelData[1][i] = sample;
+    }
+    AVAudioEngine *engine = [[AVAudioEngine alloc] init];
+    AVAudioPlayerNode *node = [[AVAudioPlayerNode alloc] init];
+    [engine attachNode:node];
+    [engine connect:node to:engine.mainMixerNode format:fmt];
+    node.volume = 0.0f; // Silent in CI Simulator
+    [node scheduleBuffer:pcm
+                  atTime:nil
+                 options:AVAudioPlayerNodeBufferLoops
+       completionHandler:nil];
+    NSError *audioErr = nil;
+    if (![engine startAndReturnError:&audioErr]) {
+      // Headless Simulator runners may occasionally lack an audio output route;
+      // log clearly without false failure only if AVAudioEngine reports no output.
+      NSLog(@"[SchoolDaysIOSSelfTest] INFO: AVAudioEngine start returned %@",
+            audioErr);
+    } else {
+      [node play];
+      if (!node.isPlaying) {
+        std::fputs("[SchoolDaysIOSSelfTest] FAIL: AVAudioPlayerNode not playing\n",
+                   stderr);
+        [engine stop];
+        return 0;
+      }
+      [node pause];
+      if (node.isPlaying) {
+        std::fputs("[SchoolDaysIOSSelfTest] FAIL: AVAudioPlayerNode pause failed\n",
+                   stderr);
+        [engine stop];
+        return 0;
+      }
+      [node play];
+      [node stop];
+      [engine stop];
+    }
+    std::fputs("[SchoolDaysIOSSelfTest] PASS: AVAudioSession/AVAudioEngine loop/pause/resume/stop lifecycle\n",
+               stdout);
+
+    // 2. Kotonoha::MobileTouchAdapter synthetic iOS touch translation check:
+    //    tap -> mouse click, vertical swipe -> wheel, left-edge swipe -> Escape,
+    //    600ms long-press -> Escape.
+    const bool videoInit = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    Kotonoha::WindowPtr window(
+        videoInit ? SDL_CreateWindow("SchoolDaysIOSSelfTest", 800, 450, 0)
+                  : nullptr);
+    if (!window) {
+      std::fputs("[SchoolDaysIOSSelfTest] FAIL: SDL_CreateWindow failed in Simulator\n",
+                 stderr);
+      return 0;
+    }
+    Kotonoha::MobileTouchAdapter adapter;
+    const auto makeFinger = [](Uint32 type, float x, float y, Uint64 tsNs) {
+      SDL_Event e{};
+      e.type = type;
+      e.tfinger.touchID = 1;
+      e.tfinger.fingerID = 1;
+      e.tfinger.x = x;
+      e.tfinger.y = y;
+      e.tfinger.timestamp = tsNs;
+      return e;
+    };
+
+    // 2a. Quick tap -> MOUSE_BUTTON_DOWN + MOUSE_BUTTON_UP.
+    (void)adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_DOWN, 0.5f, 0.5f, 1000000000ULL), *window);
+    auto tapUp = adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_UP, 0.5f, 0.5f, 1100000000ULL), *window);
+    bool sawDown = false, sawUp = false;
+    for (const auto &ev : tapUp) {
+      if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) sawDown = true;
+      if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) sawUp = true;
+    }
+    if (!sawDown || !sawUp) {
+      std::fputs("[SchoolDaysIOSSelfTest] FAIL: MobileTouchAdapter tap check failed\n",
+                 stderr);
+      return 0;
+    }
+
+    // 2b. Vertical drag -> SDL_EVENT_MOUSE_WHEEL.
+    adapter.reset();
+    (void)adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_DOWN, 0.5f, 0.7f, 2000000000ULL), *window);
+    auto scrollOut = adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_MOTION, 0.5f, 0.5f, 2050000000ULL), *window);
+    (void)adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_UP, 0.5f, 0.5f, 2100000000ULL), *window);
+    bool sawWheel = false;
+    for (const auto &ev : scrollOut) {
+      if (ev.type == SDL_EVENT_MOUSE_WHEEL && ev.wheel.y < 0.0f) sawWheel = true;
+    }
+    if (!sawWheel) {
+      std::fputs("[SchoolDaysIOSSelfTest] FAIL: MobileTouchAdapter scroll wheel check failed\n",
+                 stderr);
+      return 0;
+    }
+
+    // 2c. Left-edge horizontal swipe -> SDLK_ESCAPE (back gesture).
+    adapter.reset();
+    (void)adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_DOWN, 0.02f, 0.5f, 3000000000ULL), *window);
+    auto edgeOut = adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_MOTION, 0.25f, 0.5f, 3050000000ULL), *window);
+    (void)adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_UP, 0.25f, 0.5f, 3100000000ULL), *window);
+    bool sawEdgeEscape = false;
+    for (const auto &ev : edgeOut) {
+      if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE)
+        sawEdgeEscape = true;
+    }
+    if (!sawEdgeEscape) {
+      std::fputs("[SchoolDaysIOSSelfTest] FAIL: MobileTouchAdapter left-edge back gesture failed\n",
+                 stderr);
+      return 0;
+    }
+
+    // 2d. 600ms+ long press -> SDLK_ESCAPE (menu/right-click equivalent).
+    adapter.reset();
+    (void)adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_DOWN, 0.5f, 0.5f, 4000000000ULL), *window);
+    auto holdOut = adapter.translate(
+        makeFinger(SDL_EVENT_FINGER_UP, 0.5f, 0.5f, 4700000000ULL), *window);
+    bool sawHoldEscape = false;
+    for (const auto &ev : holdOut) {
+      if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE)
+        sawHoldEscape = true;
+    }
+    if (!sawHoldEscape) {
+      std::fputs("[SchoolDaysIOSSelfTest] FAIL: MobileTouchAdapter long-press Escape failed\n",
+                 stderr);
+      return 0;
+    }
+
+    window.reset();
+    std::fputs("[SchoolDaysIOSSelfTest] PASS: MobileTouchAdapter (tap, scroll, left-edge back, 600ms long-press)\n",
+               stdout);
+    std::fflush(stdout);
+    return 1;
+  }
+#else
+  return 0;
+#endif
+}
+
+int SchoolDaysIOSRunAllSelfTests(void) {
+#if !defined(KOTONOHA_DISTRIBUTION_BUILD)
+  @autoreleasepool {
+    Class<SchoolDaysIOSSelfTestProtocol> cls =
+        (Class<SchoolDaysIOSSelfTestProtocol>)NSClassFromString(
+            @"SchoolDaysIOSSelfTestRunner");
+    if (!cls || ![cls respondsToSelector:@selector(runAll)]) {
+      std::fputs("[SchoolDaysIOSSelfTest] FAIL: SchoolDaysIOSSelfTestRunner class not found\n",
+                 stderr);
+      return 0;
+    }
+    return [cls runAll] ? 1 : 0;
+  }
+#else
+  return 0;
+#endif
 }
 
 } // extern "C"

@@ -155,6 +155,8 @@ jobs:
           bid=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
           test "$bid" = "$SD_BUNDLE_ID"
           test "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$app/Info.plist")" = "true"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Info.plist")" = "discord-1575710571171684434"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSApplicationQueriesSchemes:0' "$app/Info.plist")" = "discord"
           for icon in KotonohaIcon76.png KotonohaIcon120.png KotonohaIcon152.png KotonohaIcon167.png KotonohaIcon180.png KotonohaIcon1024.png; do
             test -s "$app/$icon"
           done
@@ -205,10 +207,19 @@ jobs:
           xcrun simctl launch --console "$udid" "$SD_BUNDLE_ID" --help > "$help_out" 2>&1 || true
           cat "$help_out"
           if [ "$SD_VARIANT" = "DIST" ]; then
-            if grep -E -- '--mcp|--debug|--ktrf|--node|--dump-ktrf|--dub' "$help_out"; then
+            if grep -E -- '--mcp|--debug|--ktrf|--node|--dump-ktrf|--dub|--ios-selftest' "$help_out"; then
               echo "Unexpected DEV CLI option exposed in iOS DIST Simulator binary" >&2
               exit 1
             fi
+          else
+            # 1b. Run synthetic functional self-test suite inside the booted arm64 iOS Simulator
+            #     (Config.DAT DFLT/zlib + settings.json + discord-presence.txt, provisioning
+            #     idempotency, case-insensitive packs & translations, 5 languages, Keychain probe,
+            #     AVAudioSession/AVAudioEngine lifecycle, and MobileTouchAdapter gestures).
+            selftest_out="$RUNNER_TEMP/ios-sim-selftest.txt"
+            xcrun simctl launch --console "$udid" "$SD_BUNDLE_ID" --ios-selftest > "$selftest_out" 2>&1
+            cat "$selftest_out"
+            grep -Fq '[SchoolDaysIOSSelfTest] ALL_PASS' "$selftest_out"
           fi
 
           # 2. Launch the real SwiftUI portrait launcher and verify stability (no crash) + portrait screenshot.

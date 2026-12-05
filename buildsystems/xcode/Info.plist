@@ -46,6 +46,24 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<!-- Official Discord Social SDK OAuth2 + PKCE callback scheme for School Days HQ (App ID 1575710571171684434). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>me.hirameki.kotonoha.schooldays.discord-oauth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>discord-1575710571171684434</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>discord</string>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

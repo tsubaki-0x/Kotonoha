@@ -121,6 +121,14 @@ struct SchoolDaysStrings {
         "lxh_off": "Base HQ (L×H off)",
         "lxh_missing_pack": "Base HQ (Packs/LxH.GPK not found)",
         "lxh_missing_lang": "Base HQ (L×H translation unavailable for this language)",
+        "discord_heading": "Discord Rich Presence",
+        "discord_enable": "Enable Discord Rich Presence",
+        "discord_link": "Connect Discord account",
+        "discord_unlink": "Disconnect Discord account",
+        "discord_linked": "Status: Discord account linked",
+        "discord_unlinked": "Status: Not linked (optional; not required to play)",
+        "discord_sdk_unavailable": "Discord Social SDK for iOS is not bundled in this build.",
+        "discord_note": "Optional. Displays only sanitized School Days HQ status (Application ID 1575710571171684434). On iOS, official Rich Presence requires OAuth2 + PKCE account linking; playing School Days never requires Discord login.",
         "lang_gpk_heading": "Native GPK packs (translations/scripts/)",
         "lang_json_heading": "JSON dictionaries (translations/jsons/)",
         "lang_note": "Base HQ translations work independently of L×H. When L×H is enabled, matching L×H files are required without silent language fallback.",
@@ -198,6 +206,14 @@ struct SchoolDaysStrings {
         "lxh_off": "HQ base (L×H desativado)",
         "lxh_missing_pack": "HQ base (Packs/LxH.GPK ausente)",
         "lxh_missing_lang": "HQ base (tradução L×H indisponível neste idioma)",
+        "discord_heading": "Discord Rich Presence",
+        "discord_enable": "Ativar Discord Rich Presence",
+        "discord_link": "Conectar conta do Discord",
+        "discord_unlink": "Desconectar conta do Discord",
+        "discord_linked": "Status: Conta do Discord conectada",
+        "discord_unlinked": "Status: Não conectada (opcional; não é necessária para jogar)",
+        "discord_sdk_unavailable": "Discord Social SDK para iOS não está incluído nesta build.",
+        "discord_note": "Opcional. Exibe apenas status higienizado de School Days HQ. No iOS, o Rich Presence oficial exige vinculação OAuth2 + PKCE; jogar School Days nunca exige login no Discord.",
         "lang_gpk_heading": "Pacotes GPK nativos (translations/scripts/)",
         "lang_json_heading": "Dicionários JSON (translations/jsons/)",
         "lang_note": "As traduções HQ funcionam independentemente do L×H. Com L×H ativado, os arquivos L×H correspondentes são obrigatórios.",
@@ -231,6 +247,13 @@ struct SchoolDaysStrings {
         "launcher_language": "Idioma del launcher",
         "ready": "Listo",
         "saved_ok": "Configuración guardada.",
+        "discord_heading": "Discord Rich Presence",
+        "discord_enable": "Activar Discord Rich Presence",
+        "discord_link": "Conectar cuenta de Discord",
+        "discord_unlink": "Desconectar cuenta de Discord",
+        "discord_linked": "Estado: Cuenta de Discord vinculada",
+        "discord_unlinked": "Estado: No vinculada (opcional)",
+        "discord_sdk_unavailable": "Discord Social SDK para iOS no está incluido en esta compilación.",
         "status_missing": "Falta"
     ]
 
@@ -256,6 +279,13 @@ struct SchoolDaysStrings {
         "launcher_language": "Язык лаунчера",
         "ready": "Готово",
         "saved_ok": "Настройки сохранены.",
+        "discord_heading": "Discord Rich Presence",
+        "discord_enable": "Включить Discord Rich Presence",
+        "discord_link": "Подключить аккаунт Discord",
+        "discord_unlink": "Отключить аккаунт Discord",
+        "discord_linked": "Статус: Аккаунт Discord подключён",
+        "discord_unlinked": "Статус: Не подключён (необязательно)",
+        "discord_sdk_unavailable": "Discord Social SDK для iOS не включён в эту сборку.",
         "status_missing": "Отсутствует"
     ]
 
@@ -281,6 +311,13 @@ struct SchoolDaysStrings {
         "launcher_language": "启动器语言",
         "ready": "就绪",
         "saved_ok": "设置已保存。",
+        "discord_heading": "Discord Rich Presence",
+        "discord_enable": "启用 Discord Rich Presence",
+        "discord_link": "关联 Discord 账号",
+        "discord_unlink": "取消关联 Discord 账号",
+        "discord_linked": "状态：已关联 Discord 账号",
+        "discord_unlinked": "状态：未关联（可选，不影响游戏）",
+        "discord_sdk_unavailable": "此构建未包含适用于 iOS 的 Discord Social SDK。",
         "status_missing": "缺失"
     ]
 }

@@ -32,6 +32,10 @@ final class SchoolDaysIOSLauncherState: ObservableObject {
     @Published var draftLanguageSelection: String
     @Published var savedConfig: SchoolDaysIOSConfigStore.Snapshot
     @Published var draftConfig: SchoolDaysIOSConfigStore.Snapshot
+    @Published var discordLinked: Bool = SchoolDaysIOSDiscordIsLinked() != 0
+    @Published var discordAuthBusy: Bool = false
+
+    var discordSdkCompiled: Bool { SchoolDaysIOSDiscordSdkCompiled() != 0 }
 
     var onLaunch: ((
         String, String, String, String, String, String, String, Bool, Bool
@@ -179,6 +183,31 @@ final class SchoolDaysIOSLauncherState: ObservableObject {
         draftConfig.launcherMusic = savedConfig.launcherMusic
         UserDefaults.standard.set(savedConfig.launcherMusic, forKey: Self.launcherMusicKey)
         syncLauncherBgm()
+    }
+
+    func linkDiscordAccount() {
+        guard discordSdkCompiled, !discordAuthBusy else { return }
+        discordAuthBusy = true
+        let ctx = Unmanaged.passRetained(self).toOpaque()
+        SchoolDaysIOSDiscordLinkAccount({ linked, message, userData in
+            guard let userData else { return }
+            let state = Unmanaged<SchoolDaysIOSLauncherState>.fromOpaque(userData).takeRetainedValue()
+            let msgText = message.map { String(cString: $0) }
+            Task { @MainActor in
+                state.discordAuthBusy = false
+                state.discordLinked = (linked != 0) || (SchoolDaysIOSDiscordIsLinked() != 0)
+                if let msgText {
+                    state.statusMessage = msgText
+                    state.statusIsError = (linked == 0)
+                }
+            }
+        }, ctx)
+    }
+
+    func unlinkDiscordAccount() {
+        SchoolDaysIOSDiscordUnlinkAccount()
+        discordLinked = false
+        draftConfig.discordPresence = false
     }
 
     func wantsLxh(_ cfg: SchoolDaysIOSConfigStore.Snapshot) -> Bool {
@@ -544,6 +573,32 @@ struct SchoolDaysIOSLauncherView: View {
                 set: { state.draftConfig.enableLxh = $0 }
             ))
             Text(state.lxhStatusText(state.draftConfig, selection: state.draftLanguageSelection))
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        }
+        Section(state.strings.t("discord_heading")) {
+            Toggle(state.strings.t("discord_enable"), isOn: $state.draftConfig.discordPresence)
+                .disabled(!state.discordSdkCompiled)
+            if state.discordSdkCompiled {
+                Text(state.discordLinked ? state.strings.t("discord_linked") : state.strings.t("discord_unlinked"))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                if state.discordLinked {
+                    Button(state.strings.t("discord_unlink"), role: .destructive) {
+                        state.unlinkDiscordAccount()
+                    }
+                } else {
+                    Button(state.strings.t("discord_link")) {
+                        state.linkDiscordAccount()
+                    }
+                    .disabled(state.discordAuthBusy)
+                }
+            } else {
+                Text(state.strings.t("discord_sdk_unavailable"))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            Text(state.strings.t("discord_note"))
                 .font(.footnote)
                 .foregroundColor(.secondary)
         }

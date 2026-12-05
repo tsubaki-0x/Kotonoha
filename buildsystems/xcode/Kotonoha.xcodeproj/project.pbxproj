@@ -1440,6 +1440,8 @@
 		3622F5F3B1B01DD963CAFBAD /* SchoolDaysIOSProvisioning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 312B1FDBC51AAA14F0FB3AC9 /* SchoolDaysIOSProvisioning.swift */; };
 		9EB9D1EECBECD19C70978F7A /* SchoolDaysIOSFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BAF89B81154ECAD2711A52C /* SchoolDaysIOSFolder.swift */; };
 		1C811E8189DAF6C232322C90 /* SchoolDaysIOSLauncherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1AA2D98B1DA4781F8DBEA9 /* SchoolDaysIOSLauncherView.swift */; };
+		D5C000000000000000000001 /* DiscordIOS.mm in Sources */ = {isa = PBXBuildFile; fileRef = D5C000000000000000000002 /* DiscordIOS.mm */; };
+		D5C000000000000000000003 /* SchoolDaysIOSSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C000000000000000000004 /* SchoolDaysIOSSelfTest.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2742,6 +2744,8 @@
 		312B1FDBC51AAA14F0FB3AC9 /* SchoolDaysIOSProvisioning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSProvisioning.swift; path = ../../games/school-days/ios/SchoolDaysIOSProvisioning.swift; sourceTree = SOURCE_ROOT; };
 		8BAF89B81154ECAD2711A52C /* SchoolDaysIOSFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSFolder.swift; path = ../../games/school-days/ios/SchoolDaysIOSFolder.swift; sourceTree = SOURCE_ROOT; };
 		FA1AA2D98B1DA4781F8DBEA9 /* SchoolDaysIOSLauncherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSLauncherView.swift; path = ../../games/school-days/ios/SchoolDaysIOSLauncherView.swift; sourceTree = SOURCE_ROOT; };
+		D5C000000000000000000002 /* DiscordIOS.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = DiscordIOS.mm; path = ../../lib/src/integrations/DiscordIOS.mm; sourceTree = SOURCE_ROOT; };
+		D5C000000000000000000004 /* SchoolDaysIOSSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSSelfTest.swift; path = ../../games/school-days/ios/SchoolDaysIOSSelfTest.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -3628,6 +3632,8 @@
 				312B1FDBC51AAA14F0FB3AC9 /* SchoolDaysIOSProvisioning.swift */,
 				8BAF89B81154ECAD2711A52C /* SchoolDaysIOSFolder.swift */,
 				FA1AA2D98B1DA4781F8DBEA9 /* SchoolDaysIOSLauncherView.swift */,
+				D5C000000000000000000002 /* DiscordIOS.mm */,
+				D5C000000000000000000004 /* SchoolDaysIOSSelfTest.swift */,
 			);
 			name = SchoolDays;
 			sourceTree = "<group>";
@@ -7310,6 +7316,8 @@
 				3622F5F3B1B01DD963CAFBAD /* SchoolDaysIOSProvisioning.swift in Sources */,
 				9EB9D1EECBECD19C70978F7A /* SchoolDaysIOSFolder.swift in Sources */,
 				1C811E8189DAF6C232322C90 /* SchoolDaysIOSLauncherView.swift in Sources */,
+				D5C000000000000000000001 /* DiscordIOS.mm in Sources */,
+				D5C000000000000000000003 /* SchoolDaysIOSSelfTest.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
