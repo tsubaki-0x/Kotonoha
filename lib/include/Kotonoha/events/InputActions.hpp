@@ -1,5 +1,8 @@
 #pragma once
 #include <Kotonoha/core/SDL.hpp>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 #include <map>
 #include <optional>
 #include <set>
@@ -37,8 +40,9 @@ public:
   bool translate(EventRef event, WindowRef window, SDL_Event &pointer);
   bool cancel(WindowRef window, SDL_Event &pointer);
 };
-#if defined(__ANDROID__) || defined(ANDROID)
-// One Android ingress adapter for all game/engine screens. Finger events are
+#if defined(__ANDROID__) || defined(ANDROID) ||                                \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+// One mobile ingress adapter (Android and iOS) for all game/engine screens. Finger events are
 // normalized only once into window-space mouse/key/wheel actions, then the
 // regular renderer logical-presentation conversion handles all coordinates.
 // Desktop input and its original hover-first semantics are left untouched.
