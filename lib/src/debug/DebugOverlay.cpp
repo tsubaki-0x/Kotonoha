@@ -1,3 +1,4 @@
+#if !defined(KOTONOHA_DISTRIBUTION_BUILD)
 #include <Kotonoha/debug/DebugOverlay.hpp>
 #include <Kotonoha/debug/VoiceDubbingApplet.hpp>
 
@@ -2152,3 +2153,4 @@ void DebugOverlay::drawLogs() {
 }
 
 } // namespace Kotonoha
+#endif
