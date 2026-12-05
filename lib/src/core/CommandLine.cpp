@@ -142,7 +142,9 @@ CommandLine::CommandLine(std::string program, EngineOptions &engine)
   option("--forced-subtitles", "DIRECTORY",
          "Use an explicit forced subtitles directory",
          engine.forcedSubtitlesPath);
-#if !defined(KOTONOHA_DISTRIBUTION_BUILD)
+  // Bounded headless runs are a public, non-developer control. Keep this
+  // available in DEV and DIST so the real player executable can be smoke-tested
+  // without exposing scene-jump, translation-export, logging or MCP options.
   option("--frames", "N", "Exit after N rendered frames (positive integer)",
          [this](const std::string &value) {
            long count = 0;
@@ -153,7 +155,6 @@ CommandLine::CommandLine(std::string program, EngineOptions &engine)
              throw std::invalid_argument("--frames must be a positive integer");
            frames = count;
          });
-#endif // !KOTONOHA_DISTRIBUTION_BUILD
 }
 
 void CommandLine::option(std::string name, std::string value,

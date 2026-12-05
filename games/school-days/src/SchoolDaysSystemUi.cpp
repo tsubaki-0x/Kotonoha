@@ -160,8 +160,8 @@ CommentEditorLayout BuildCommentEditorLayout(SDL_Point area) {
     const float boxWidth = std::min(width * 0.94f, 900.0f);
     constexpr float boxHeight = 170.0f;
     CommentEditorLayout layout;
-#if defined(__ANDROID__) || defined(ANDROID)
-    // Keep the comment editor above the landscape IME soft keyboard on Android.
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
+    // Keep the comment editor above the landscape IME soft keyboard on mobile.
     const float boxY = std::max(
         24.0f, std::min(height * 0.08f, height - boxHeight - 24.0f));
 #else

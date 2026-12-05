@@ -3,6 +3,7 @@
 #include <Kotonoha/routing/SchoolDaysDisplayNarrativeMarkup.hpp>
 #include <Kotonoha/routing/SchoolDaysTranslationCoverage.hpp>
 #include "SchoolDaysRuntime.hpp"
+#include <Kotonoha/routing/SchoolDaysPlatform.hpp>
 #include <Kotonoha/Filesystem/StoragePaths.hpp>
 #include <Kotonoha/core/Engine.hpp>
 #include <Kotonoha/core/UI.hpp>
@@ -488,7 +489,7 @@ bool GameScene::handleEvent(Kotonoha::EventRef event) {
     return false;
 
   const auto visible = choices();
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   const bool choiceTouch = event.type == SDL_EVENT_FINGER_MOTION ||
                            event.type == SDL_EVENT_FINGER_DOWN;
 #else

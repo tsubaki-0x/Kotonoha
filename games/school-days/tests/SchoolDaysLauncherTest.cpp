@@ -188,6 +188,59 @@ int main(int argc, char **argv) {
       values.upscaling.backend = Backend::None;
       require(!Policy::UsesShaders(values),
               "Disabled backend must not advertise shader effects");
+      Policy::MacDefaults(values);
+      require(values.renderer == "metal" &&
+                  values.upscaling.backend == Backend::Auto &&
+                  values.renderScale < 1.0f && values.upscaling.factor > 1.0f,
+              "macOS defaults must make MetalFX possible on supported hardware");
+      Policy::LinuxDefaults(values);
+      require(values.renderer == "opengl" &&
+                  values.mode == Kotonoha::WindowMode::Borderless &&
+                  values.vsync &&
+                  values.upscaling.backend == Backend::Auto &&
+                  values.upscaling.preset == Preset::ArtCNN &&
+                  values.upscaling.factor > 1.0f,
+              "Linux defaults must match Windows desktop OpenGL/ArtCNN UX");
+      for (const char *linuxDriver : Policy::LinuxRenderers) {
+        require(std::string(linuxDriver) != "vulkan" &&
+                    std::string(linuxDriver) != "gpu",
+                "Linux must not advertise unsupported Vulkan/GPU backends");
+      }
+      Policy::IosDefaults(values);
+      require(values.renderer == "metal" &&
+                  values.mode == Kotonoha::WindowMode::Borderless &&
+                  values.vsync && values.renderScale < 1.0f &&
+                  values.upscaling.backend == Backend::Auto &&
+                  values.upscaling.factor == 1.0f,
+              "iOS defaults must select mobile-safe Metal presentation");
+      values.renderScale = 1.0f;
+      values.upscaling.factor = 1.0f;
+      Policy::SelectMacBackend(values, Backend::MetalFX);
+      require(values.renderer == "metal" &&
+                  values.upscaling.backend == Backend::MetalFX &&
+                  values.renderScale < 1.0f && values.upscaling.factor > 1.0f,
+              "Explicit MetalFX must select Metal with meaningful scaling");
+      values.upscaling.factor = 1.0f;
+      require(!values.upscaling.enabled(),
+              "MetalFX factor 1.0 must disable whole-frame upscaling");
+      values.upscaling.factor = 2.0f;
+      values.renderScale = 0.5f;
+      Policy::SelectMacBackend(values, Backend::MetalFX);
+      require(values.renderScale == 0.5f && values.upscaling.factor == 2.0f,
+              "MetalFX changed existing non-native player scaling");
+      Policy::SelectRenderer(values, "software");
+      require(values.renderer == "software" &&
+                  values.upscaling.backend == Backend::Auto &&
+                  !Policy::IncompatibleMetalFXSelection(values),
+              "Software renderer retained incompatible MetalFX");
+      Policy::SelectMacBackend(values, Backend::MPV);
+      require(values.renderer == "opengl" &&
+                  values.upscaling.backend == Backend::MPV,
+              "Explicit MPV did not select OpenGL");
+      Policy::SelectMacBackend(values, Backend::MetalFX);
+      Policy::SelectPreset(values, Preset::ArtCNN);
+      require(values.renderer == "opengl" && Policy::UsesShaders(values),
+              "Shader selection did not replace MetalFX with OpenGL/MPV");
     }
     require(!SchoolDays::Launcher::statusNoticeExpired(1000, 5999) &&
                 SchoolDays::Launcher::statusNoticeExpired(1000, 6000) &&
@@ -450,9 +503,13 @@ int main(int argc, char **argv) {
             "The selected route was not remembered");
     SchoolDays::Launcher explicitRoute(settings, fixtures.string(),
                                        original.string());
-    require(explicitRoute.routePath() == original.string() &&
-                explicitRoute.routeValid(),
-            "An explicit route must override the remembered route");
+    const fs::path selectedExplicitRoute(explicitRoute.routePath());
+    require(explicitRoute.routeValid() &&
+                fs::equivalent(selectedExplicitRoute, original) &&
+                !fs::equivalent(selectedExplicitRoute, custom),
+            "An explicit route must override the remembered route (selected=" +
+                selectedExplicitRoute.string() + ", explicit=" +
+                original.string() + ", remembered=" + custom.string() + ")");
 
     const auto documents = (temporary.path / "documents").string();
     {
@@ -1041,7 +1098,7 @@ int main(int argc, char **argv) {
                                  fixtures.string().c_str(), &routeError),
             std::string("DIST default route is not readable: ") +
                 routeError.message);
-    require(explicitRoute.routePath() == original.string() &&
+    require(fs::equivalent(explicitRoute.routePath(), original) &&
                 read(explicitRoute.routePath()) == read(defaultRoute),
             "Explicit launcher route selection did not select original KTRF");
     // This is also the path selected by --no-config in the public player;

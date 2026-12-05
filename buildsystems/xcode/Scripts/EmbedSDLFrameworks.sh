@@ -174,13 +174,37 @@ fi
 # Install generated iOS art into bundle without changing the shared Info.plist.
 # CFBundleIcons is declared in Info.plist; names below must remain stable.
 if [[ "${PLATFORM_NAME:-}" == iphoneos || "${PLATFORM_NAME:-}" == iphonesimulator ]]; then
-  brand="${TARGET_BUILD_DIR}/KotonohaBrand"
-  python3 "${repo}/tools/generate_brand_assets.py" --kind apple --out "${brand}"
-  cp "${brand}/apple/AppIcon-120.png" "${resources_destination}/KotonohaIcon120.png"
-  cp "${brand}/apple/AppIcon-180.png" "${resources_destination}/KotonohaIcon180.png"
-  cp "${brand}/apple/AppIcon-76.png" "${resources_destination}/KotonohaIcon76.png"
-  cp "${brand}/apple/AppIcon-1024.png" "${resources_destination}/KotonohaIcon1024.png"
-  cp "${brand}/splash/SPLASH.PNG" "${resources_destination}/assets/SPLASH.PNG"
-  note "Installed iOS AppIcon sizes and black universal splash"
+  if [[ "${KOTONOHA_GAME_DIR}" == "school-days" ]]; then
+    sd_icon_src="${KOTONOHA_SCHOOL_DAYS_IOS_ICON_SOURCE:-${repo}/assets/SchoolDays.ico}"
+    [[ -f "${sd_icon_src}" ]] || fatal "School Days iOS icon source not found: ${sd_icon_src}"
+    python3 "${repo}/tools/generate_schooldays_ios_icons.py" \
+      --source "${sd_icon_src}" \
+      --out "${resources_destination}"
+    if [[ -n "${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE:-}" ]]; then
+      [[ -d "${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE}" ]] || \
+        fatal "School Days iOS provisioning source not found: ${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE}"
+      prov_dest="${resources_destination}/school-days-provisioning"
+      rm -rf "${prov_dest}"
+      mkdir -p "${prov_dest}"
+      for sub in game-assets translations; do
+        if [[ -d "${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE}/${sub}" ]]; then
+          ditto "${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE}/${sub}" "${prov_dest}/${sub}"
+        fi
+      done
+      # Never allow commercial retail Packs inside provisioning payload.
+      rm -rf "${prov_dest}/Packs" "${prov_dest}/packs"
+      note "Staged private School Days DIST provisioning resources"
+    fi
+    note "Installed School Days iOS AppIcon sizes from ${sd_icon_src} (preserving SPLASH.PNG)"
+  else
+    brand="${TARGET_BUILD_DIR}/KotonohaBrand"
+    python3 "${repo}/tools/generate_brand_assets.py" --kind apple --out "${brand}"
+    cp "${brand}/apple/AppIcon-120.png" "${resources_destination}/KotonohaIcon120.png"
+    cp "${brand}/apple/AppIcon-180.png" "${resources_destination}/KotonohaIcon180.png"
+    cp "${brand}/apple/AppIcon-76.png" "${resources_destination}/KotonohaIcon76.png"
+    cp "${brand}/apple/AppIcon-1024.png" "${resources_destination}/KotonohaIcon1024.png"
+    cp "${brand}/splash/SPLASH.PNG" "${resources_destination}/assets/SPLASH.PNG"
+    note "Installed iOS AppIcon sizes and black universal splash"
+  fi
 fi
 note "Both SDL frameworks, vcpkg dylibs and both asset directories are present for ${TARGET_NAME:-app}"

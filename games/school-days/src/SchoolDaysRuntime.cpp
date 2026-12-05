@@ -246,6 +246,12 @@ constexpr float kDesktopPopupWidth = 510.0f;
 constexpr float kDesktopPopupRow = 29.0f;
 constexpr int kDesktopPopupRows = 9;
 
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+SDL_FRect DesktopRendererButton(const DesktopDisplayCanvas &canvas) {
+  return canvas.map(24.0f, 380.0f, 403.0f, 31.0f);
+}
+#endif
+
 std::string DisplayClipText(const std::string &value, size_t maxChars) {
   if (value.size() <= maxChars) return value;
   return "..." + value.substr(value.size() - maxChars + 3u);
@@ -1067,7 +1073,7 @@ void Runtime::init(Kotonoha::Engine &owner) {
     engine->GetDebug().getSettings().showFPS = false;
     engine->GetDebug().getSettings().showNodeClock = false;
 #endif
-#if defined(_WIN32) && !defined(__ANDROID__)
+#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
     // Only a fresh profile tracks the monitor's desktop resolution. A chosen
     // size is persisted in settings.json and must survive subsequent launches
     // even if the screen's current desktop mode has since changed.
@@ -3586,11 +3592,10 @@ void Runtime::skipToNextChoice() {
 void Runtime::update() {
   const Uint64 now = SDL_GetTicks();
   const double rawDelta = (now - lastClock) / 1000.0;
-#if defined(__ANDROID__) || defined(ANDROID)
-  // Android may stop scheduling native frames for seconds or minutes when the
-  // Activity is backgrounded. Never advance the authored 24-tick narrative or
-  // jump over a timed SETSELECT simply because the phone resumed from sleep.
-  // This also bounds the impact of a single heavy decoder/shader frame.
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
+  // Mobile OSes may stop scheduling native frames for seconds or minutes when
+  // backgrounded. Never advance the authored 24-tick narrative or jump over a
+  // timed SETSELECT simply because the device resumed from sleep.
   const double delta = std::min(rawDelta, 0.10);
 #else
   const double delta = rawDelta;
@@ -4079,7 +4084,7 @@ void Runtime::renderScreen(Kotonoha::RendererRef renderer, float scale) {
   if (currentState == Kotonoha::GameState::Gameplay && gameScene &&
       !panelOpen() && !exitTransition.Active())
     gameScene->renderMenuBar(renderer);
-#if (defined(__ANDROID__) || defined(ANDROID)) && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE && !defined(KOTONOHA_DISTRIBUTION_BUILD)
   if (currentState == Kotonoha::GameState::Gameplay && !modal() &&
       !frontendTransition.Active(SDL_GetTicks()) &&
       !transportFade.InputLocked() && !exitTransition.Active()) {
@@ -4088,8 +4093,7 @@ void Runtime::renderScreen(Kotonoha::RendererRef renderer, float scale) {
         {std::max(1, static_cast<int>(std::lround(output.x))),
          std::max(1, static_cast<int>(std::lround(output.y)))});
     // DEV-only QA convenience button below the authored choice controls.
-    // Excluded from Android DIST so player builds match retail Windows chrome
-    // (the retail top MenuBar and system Back key remain active).
+    // Excluded from mobile DIST so player builds match retail chrome.
     Kotonoha::UI::FrameScope scope(renderer, frame);
     engine->GetUI().button(renderer, {18.0f, 649.0f, 118.0f, 54.0f},
                            "MENU");
@@ -4178,9 +4182,18 @@ void Runtime::discardDesktopDisplayDraft() {
 void Runtime::resetDesktopDisplayDraft() {
   discardDesktopDisplayDraft();
   if (!engine) return;
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+  desktopDisplayDraft = engine->GetSettings();
+  if (desktopPendingRendererRestart) {
+    desktopDisplayDraft.renderer = desktopPendingRendererRestart->renderer;
+    desktopDisplayDraft.upscaling = desktopPendingRendererRestart->upscaling;
+    desktopDisplayDraft.renderScale = desktopPendingRendererRestart->renderScale;
+  }
+#else
   desktopDisplayDraft = desktopPendingRendererRestart
                             ? *desktopPendingRendererRestart
                             : engine->GetSettings();
+#endif
 #if defined(__ANDROID__) || defined(ANDROID)
   androidDisplayModesCache = AndroidDisplayModesUnique();
 #endif
@@ -4353,14 +4366,19 @@ void Runtime::activateDesktopDisplayControl(int control) {
     break;
   case 21:
     try {
-#if !defined(__ANDROID__) && !defined(ANDROID)
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+      const bool deferRenderer =
+          draft.renderer != engine->GetSettings().renderer;
+      if (deferRenderer && physicalSettingsPath.empty())
+        throw std::runtime_error("Cannot persist renderer restart without settings path");
+#elif !KOTONOHA_SCHOOL_DAYS_MOBILE
       if (draft.renderer != engine->GetSettings().renderer &&
           Kotonoha::SchoolDaysUpscalingPolicy::IsOpenGLRenderer(draft.renderer)) {
         // SDL renderers cannot be changed while the game is running. Save the
         // complete OpenGL/MPV choice for the next launch without calling the
         // engine's live applySettings (which explicitly rejects this switch).
         if (physicalSettingsPath.empty())
-          throw std::runtime_error("Cannot persist OpenGL restart without settings path");
+          throw std::runtime_error("Cannot persist renderer restart without settings path");
         draft.validate();
         std::string shaderError;
         if (!SchoolDays::Launcher::persistShaderPaths(
@@ -4372,7 +4390,8 @@ void Runtime::activateDesktopDisplayControl(int control) {
         break;
       }
 #else
-      // Android always runs on its native OpenGL ES 2 renderer.
+      // Mobile builds always run on their native renderer (GLES2 on Android,
+      // Metal on iOS) and fullscreen surface.
       draft.renderer = engine->GetSettings().renderer;
       draft.mode = Kotonoha::WindowMode::Borderless;
 #endif
@@ -4397,7 +4416,25 @@ void Runtime::activateDesktopDisplayControl(int control) {
         throw std::runtime_error(std::string("Restore window: ") + SDL_GetError());
 #endif
       try {
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+        if (deferRenderer) {
+          // Keep resolution, window mode, VSync and other independent settings
+          // live while the selected renderer and its upscaling wait for restart.
+          const auto previous = engine->GetSettings();
+          auto live = draft;
+          live.renderer = previous.renderer;
+          live.upscaling = previous.upscaling;
+          live.renderScale = previous.renderScale;
+          draft.validate();
+          engine->applySettingsAndSetPendingRestart(live, draft);
+          desktopPendingRendererRestart = draft;
+        } else {
+          engine->applySettingsAndClearPendingRestart(draft);
+          desktopPendingRendererRestart.reset();
+        }
+#else
         engine->applySettings(draft); // validates, applies, and persists settings
+#endif
       } catch (...) {
 #if defined(_WIN32)
         if (restoreForSize) SDL_MaximizeWindow(&engine->GetWindow());
@@ -4429,10 +4466,17 @@ void Runtime::activateDesktopDisplayControl(int control) {
       const bool shaderPathsSaved = physicalSettingsPath.empty() ||
           SchoolDays::Launcher::persistShaderPaths(
               physicalSettingsPath, draft.upscaling.shaderFiles, &shaderError);
+#if !defined(SDL_PLATFORM_MACOS) && !KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
       desktopPendingRendererRestart.reset();
+#endif
       resetDesktopDisplayDraft();
       if (shaderPathsSaved)
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+        setStatus(deferRenderer ? "Renderer saved. Restart game to activate."
+                                : "Display Options applied and saved");
+#else
         setStatus("Display Options applied and saved");
+#endif
       else
         setStatus("Display applied but external GLSL path was not saved: " +
                   shaderError);
@@ -4521,9 +4565,17 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
   std::string backendLabel =
       Kotonoha::UpscaleBackendName(draft.upscaling.backend);
   if (draft.upscaling.backend == Kotonoha::UpscaleBackend::Auto) {
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+    if (draft.renderer != engine->GetSettings().renderer)
+      backendLabel += " (after restart)";
+    else {
+#endif
     backendLabel += " -> ";
     backendLabel += Kotonoha::UpscaleBackendName(
         engine->GetUpscaler().resolve(draft.upscaling.backend));
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+    }
+#endif
   }
   draw(backendLabel, 254.0f, 215.0f, 488.0f);
   draw(draft.upscaling.shaderFiles.empty()
@@ -4532,6 +4584,62 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
        254.0f, 248.0f, 488.0f);
   // y=317..344 contains the seven scale chips. Keep diagnostics in the free
   // 345..379 band, never draw text over the player's buttons.
+#if defined(SDL_PLATFORM_MACOS)
+  const char *activeRenderer = SDL_GetRendererName(&renderer);
+  std::string rendererLabel = "Renderer: ";
+  rendererLabel += Kotonoha::SchoolDaysUpscalingPolicy::MacRendererLabel(
+      draft.renderer);
+  if (draft.renderer != engine->GetSettings().renderer)
+    rendererLabel += " (restart)";
+  else if (draft.renderer.empty() && activeRenderer)
+    rendererLabel += std::string(" -> ") + activeRenderer;
+  ui.button(renderer, DesktopRendererButton(canvas), rendererLabel, false);
+  if (draft.renderer != engine->GetSettings().renderer)
+    draw("Restart to activate selected renderer", 254.0f, 350.0f, 488.0f);
+  else if (draft.upscaling.factor <= 1.0f)
+    draw("Upscaling OFF at 1.0x", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) ==
+               Kotonoha::UpscaleBackend::MetalFX && draft.renderScale >= 1.0f)
+    draw("MetalFX requires render scale below 1.0x", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) ==
+           Kotonoha::UpscaleBackend::MetalFX)
+    draw("MetalFX active; GLSL requires OpenGL", 254.0f, 350.0f, 488.0f);
+  else if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
+    draw("GLSL requires OpenGL; select shader to switch", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) !=
+           Kotonoha::UpscaleBackend::MPV)
+    draw("GLSL inactive: select MPV upscaler", 254.0f, 350.0f, 488.0f);
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+  const char *activeRenderer = SDL_GetRendererName(&renderer);
+  std::string rendererLabel = "Renderer: ";
+  rendererLabel += Kotonoha::SchoolDaysUpscalingPolicy::LinuxRendererLabel(
+      draft.renderer);
+  if (draft.renderer != engine->GetSettings().renderer)
+    rendererLabel += " (restart)";
+  else if (draft.renderer.empty() && activeRenderer)
+    rendererLabel += std::string(" -> ") + activeRenderer;
+  ui.button(renderer, DesktopRendererButton(canvas), rendererLabel, false);
+  if (draft.renderer != engine->GetSettings().renderer)
+    draw("Restart to activate selected renderer", 254.0f, 350.0f, 488.0f);
+  else if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
+    draw("GLSL requires OpenGL; select shader to switch", 254.0f, 350.0f, 488.0f);
+  else if (draft.upscaling.factor <= 1.0f)
+    draw("Upscaling OFF at 1.0x", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) !=
+           Kotonoha::UpscaleBackend::MPV)
+    draw("GLSL inactive: select MPV upscaler", 254.0f, 350.0f, 488.0f);
+#elif KOTONOHA_SCHOOL_DAYS_IOS
+  if (draft.upscaling.factor <= 1.0f)
+    draw("Upscaling OFF at 1.0x", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) ==
+               Kotonoha::UpscaleBackend::MetalFX && draft.renderScale >= 1.0f)
+    draw("MetalFX requires render scale below 1.0x", 254.0f, 350.0f, 488.0f);
+  else if (engine->GetUpscaler().resolve(draft.upscaling.backend) ==
+           Kotonoha::UpscaleBackend::MetalFX)
+    draw("MetalFX active on Metal", 254.0f, 350.0f, 488.0f);
+  else
+    draw("Metal linear presentation active", 254.0f, 350.0f, 488.0f);
+#else
   if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
 #if defined(__ANDROID__) || defined(ANDROID)
     draw("GLSL shaders require MPV/GLES support", 254.0f, 350.0f, 488.0f);
@@ -4543,6 +4651,7 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
   else if (engine->GetUpscaler().resolve(draft.upscaling.backend) !=
            Kotonoha::UpscaleBackend::MPV)
     draw("GLSL inactive: select MPV upscaler", 254.0f, 350.0f, 488.0f);
+#endif
   draw(!desktopShaderDirectory.empty()
            ? DisplayClipText("Folder: " + desktopShaderDirectory.u8string(), 48)
            : draft.upscaling.shaderFiles.empty()
@@ -4589,6 +4698,15 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
     names.reserve(desktopDisplayModes.size());
     for (const auto &mode : desktopDisplayModes)
       names.push_back(Kotonoha::DisplayModeCatalog::Label(mode));
+  } else if (desktopDisplayPopup == DesktopDisplayPopup::Renderer) {
+    title = "RENDERER - CHANGES REQUIRE RESTART";
+#if defined(SDL_PLATFORM_MACOS)
+    for (const char *driver : Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers)
+      names.push_back(Kotonoha::SchoolDaysUpscalingPolicy::MacRendererLabel(driver));
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+    for (const char *driver : Kotonoha::SchoolDaysUpscalingPolicy::LinuxRenderers)
+      names.push_back(Kotonoha::SchoolDaysUpscalingPolicy::LinuxRendererLabel(driver));
+#endif
   } else if (desktopDisplayPopup == DesktopDisplayPopup::Upscaler) {
     title = "UPSCALER BACKEND";
     const std::array<Kotonoha::UpscaleBackend, 5> backends{
@@ -4596,8 +4714,29 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
         Kotonoha::UpscaleBackend::MPV, Kotonoha::UpscaleBackend::MetalFX,
         Kotonoha::UpscaleBackend::Auto};
     for (const auto backend : backends) {
-      names.push_back(std::string(Kotonoha::UpscaleBackendName(backend)) +
-                      (engine->GetUpscaler().supports(backend) ? "" : " (unavailable)"));
+      std::string label = Kotonoha::UpscaleBackendName(backend);
+#if defined(SDL_PLATFORM_MACOS)
+      if (backend == Kotonoha::UpscaleBackend::MetalFX &&
+          draft.renderer != "metal")
+        label += " (Metal; restart)";
+      else if (backend == Kotonoha::UpscaleBackend::MPV &&
+               draft.renderer != "opengl")
+        label += " (OpenGL; restart)";
+      else if (draft.renderer == engine->GetSettings().renderer &&
+               !engine->GetUpscaler().supports(backend))
+        label += " (unavailable)";
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+      if (backend == Kotonoha::UpscaleBackend::MPV &&
+          draft.renderer != "opengl")
+        label += " (OpenGL; restart)";
+      else if (draft.renderer == engine->GetSettings().renderer &&
+               !engine->GetUpscaler().supports(backend))
+        label += " (unavailable)";
+#else
+      if (!engine->GetUpscaler().supports(backend))
+        label += " (unavailable)";
+#endif
+      names.push_back(std::move(label));
     }
   } else {
     title = engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV)
@@ -4653,8 +4792,33 @@ void Runtime::renderDesktopDisplayPanel(Kotonoha::RendererRef renderer) {
 }
 
 bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
-  if (!displayPanelOpen() || !desktopDisplayDraftActive ||
-      desktopDisplayPopup == DesktopDisplayPopup::None) return false;
+  if (!displayPanelOpen() || !desktopDisplayDraftActive) return false;
+  if (desktopDisplayPopup == DesktopDisplayPopup::None) {
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+        event.button.button == SDL_BUTTON_LEFT) {
+      const auto canvas = DesktopCanvas(
+          systemUi.ConfigMenu().CurrentVariant(), engine->screenSize(),
+          narrativePresentationHeightScale() < 0.999f);
+      if (PointIn(event.button.x, event.button.y, DesktopRendererButton(canvas))) {
+#if defined(SDL_PLATFORM_MACOS)
+        const auto &drivers = Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers;
+#else
+        const auto &drivers = Kotonoha::SchoolDaysUpscalingPolicy::LinuxRenderers;
+#endif
+        const auto it = std::find_if(drivers.begin(), drivers.end(),
+            [&](const char *driver) { return desktopDisplayDraft.renderer == driver; });
+        desktopDisplayPopup = DesktopDisplayPopup::Renderer;
+        desktopDisplayPopupHover = it == drivers.end() ? 0 :
+            static_cast<int>(it - drivers.begin());
+        desktopDisplayPopupScroll = 0;
+        playSound(Ui::UiSfxCue::Click);
+        return true;
+      }
+    }
+#endif
+    return false;
+  }
   auto popup = desktopDisplayPopup;
   const bool editingPath = popup == DesktopDisplayPopup::GlslPath;
   const auto finishPopup = [&] {
@@ -4671,6 +4835,13 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
   const int count = popup == DesktopDisplayPopup::Resolution
                         ? static_cast<int>(desktopDisplayModes.size())
                     : popup == DesktopDisplayPopup::Upscaler ? 5
+#if defined(SDL_PLATFORM_MACOS)
+                    : popup == DesktopDisplayPopup::Renderer
+                        ? static_cast<int>(Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers.size())
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+                    : popup == DesktopDisplayPopup::Renderer
+                        ? static_cast<int>(Kotonoha::SchoolDaysUpscalingPolicy::LinuxRenderers.size())
+#endif
                     : popup == DesktopDisplayPopup::Shader
                         ? static_cast<int>(shaderRows.size()) : 2;
   const int maxScroll = std::max(0, count - kDesktopPopupRows);
@@ -4739,7 +4910,9 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
       desktopDisplayDraft.upscaling.shaderFiles = chosenFile.empty()
           ? std::string{} : chosenFile.u8string();
       if (!desktopDisplayPathEdit.empty()) {
-#if !defined(__ANDROID__) && !defined(ANDROID)
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+        desktopDisplayDraft.renderer = "opengl";
+#elif !KOTONOHA_SCHOOL_DAYS_MOBILE
         if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
           desktopDisplayDraft.renderer = "opengl";
 #endif
@@ -4781,17 +4954,49 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
         desktopDisplayDraft.refreshRate = native->refresh_rate;
       }
 #endif
+    } else if (popup == DesktopDisplayPopup::Renderer) {
+#if defined(SDL_PLATFORM_MACOS)
+      Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(
+          desktopDisplayDraft,
+          Kotonoha::SchoolDaysUpscalingPolicy::MacRenderers[static_cast<size_t>(choice)]);
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+      Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(
+          desktopDisplayDraft,
+          Kotonoha::SchoolDaysUpscalingPolicy::LinuxRenderers[static_cast<size_t>(choice)]);
+#endif
     } else if (popup == DesktopDisplayPopup::Upscaler) {
       constexpr std::array<Kotonoha::UpscaleBackend, 5> backends{
           Kotonoha::UpscaleBackend::None, Kotonoha::UpscaleBackend::Linear,
           Kotonoha::UpscaleBackend::MPV, Kotonoha::UpscaleBackend::MetalFX,
           Kotonoha::UpscaleBackend::Auto};
       const auto backend = backends[static_cast<size_t>(choice)];
+#if defined(SDL_PLATFORM_MACOS)
+      auto selected = desktopDisplayDraft;
+      Kotonoha::SchoolDaysUpscalingPolicy::SelectMacBackend(selected, backend);
+      if (selected.renderer == engine->GetSettings().renderer &&
+          !engine->GetUpscaler().supports(backend)) {
+        setStatus("This upscaler is unavailable on the active renderer/device");
+        return;
+      }
+      desktopDisplayDraft = std::move(selected);
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+      auto selected = desktopDisplayDraft;
+      if (backend == Kotonoha::UpscaleBackend::MPV)
+        selected.renderer = "opengl";
+      selected.upscaling.backend = backend;
+      if (selected.renderer == engine->GetSettings().renderer &&
+          !engine->GetUpscaler().supports(backend)) {
+        setStatus("This upscaler is unavailable on the active renderer");
+        return;
+      }
+      desktopDisplayDraft = std::move(selected);
+#else
       if (!engine->GetUpscaler().supports(backend)) {
         setStatus("This upscaler is unavailable on the active renderer");
         return;
       }
       desktopDisplayDraft.upscaling.backend = backend;
+#endif
     } else if (popup == DesktopDisplayPopup::Shader) {
       const auto &row = shaderRows[static_cast<std::size_t>(choice)];
       if (row.type == Custom::Row::Type::BuiltinFolder ||
@@ -4812,9 +5017,15 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
         playSound(Ui::UiSfxCue::Click);
         return;
       }
-#if !defined(__ANDROID__) && !defined(ANDROID)
+#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+      desktopDisplayDraft.renderer = "opengl";
+#elif !KOTONOHA_SCHOOL_DAYS_MOBILE
       if (!engine->GetUpscaler().supports(Kotonoha::UpscaleBackend::MPV))
         desktopDisplayDraft.renderer = "opengl";
+#endif
+#if KOTONOHA_SCHOOL_DAYS_IOS
+      setStatus("GLSL shaders are not supported on iOS Metal; use MetalFX or Linear");
+      return;
 #endif
       desktopDisplayDraft.upscaling.backend = Kotonoha::UpscaleBackend::MPV;
       if (row.type == Custom::Row::Type::CustomFile) {
@@ -5630,7 +5841,7 @@ bool Runtime::onScreenEvent(Kotonoha::EventRef event) {
   if (transportFade.InputLocked()) return true;
   if (exitTransition.InputLocked()) return true;
   if (systemPanelTransition.InputLocked()) return true;
-#if (defined(__ANDROID__) || defined(ANDROID)) && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE && !defined(KOTONOHA_DISTRIBUTION_BUILD)
   if (currentState == Kotonoha::GameState::Gameplay && !modal() &&
       !frontendTransition.Active(SDL_GetTicks()) &&
       !transportFade.InputLocked() && !exitTransition.Active() &&
@@ -5658,7 +5869,7 @@ bool Runtime::onScreenEvent(Kotonoha::EventRef event) {
   }
   if (displayPanelOpen() && displayPanelResolutionOpen &&
       event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
-#if defined(_WIN32) && !defined(__ANDROID__)
+#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
     const auto modes = DisplayResolutions(engine->GetSettings().display);
     const SDL_FPoint screen = engine->screenSize();
     const auto popup = DisplayResolutionPopup(DisplayGeometry(
@@ -5688,7 +5899,7 @@ bool Runtime::onScreenEvent(Kotonoha::EventRef event) {
                        event.type == SDL_EVENT_FINGER_MOTION;
   if (!pointer) return false;
   if (frontendTransition.Active(SDL_GetTicks())) return true;
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   if (event.type == SDL_EVENT_MOUSE_WHEEL && systemUi.IsOpen()) {
     // Route a mobile finger-swipe only after fade/load input gates. Positive
     // wheel is previous, negative wheel is next, like ordinary SDL scrolling.
@@ -5724,18 +5935,17 @@ bool Runtime::onEvent(Kotonoha::EventRef eventInput) {
 #else
       backlogModel.IsOpen());
 #endif
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   if (event.type == SDL_EVENT_WILL_ENTER_BACKGROUND &&
       configStorage.IsLoaded() && configStorage.IsDirty()) {
     std::string configError;
     if (!configStorage.Flush(&configError))
       SDL_LogWarn(Kotonoha::LogUI,
-                  "School Days Android background Config.DAT flush: %s",
+                  "School Days mobile background Config.DAT flush: %s",
                   configError.c_str());
   }
-  // SDL maps Android's physical/gesture Back key to AC_BACK. Reuse all the
-  // existing ESC close/cancel routes (Save, BackLog, Config, Replay, Title)
-  // rather than leaving touch-only players trapped inside modal screens.
+  // SDL maps mobile Back gesture/button to AC_BACK. Reuse all existing ESC
+  // close/cancel routes rather than leaving touch-only players trapped.
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_AC_BACK)
     event.key.key = SDLK_ESCAPE;
 #endif
@@ -5846,8 +6056,8 @@ bool Runtime::onEvent(Kotonoha::EventRef eventInput) {
           closePanels();
       }
     } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-#if defined(__ANDROID__) || defined(ANDROID)
-      // Touch-first Android: three authored BackLog records per gesture.
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
+      // Touch-first mobile: three authored BackLog records per gesture.
       if (event.wheel.y != 0.0f)
         backlogModel.MobileScroll(event.wheel.y > 0.0f ? -3 : 3);
 #else
@@ -6601,7 +6811,7 @@ void Runtime::loadSlot(int slot) {
 
 Kotonoha::SchoolDaysConfigMenuRenderPlan::VisualState Runtime::configVisualState() const {
   Kotonoha::SchoolDaysConfigMenuRenderPlan::VisualState state;
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   state.defDisplayLocked = true;
 #endif
   state.defWideCurrent = displayState.effectiveDisplayType == 1 ? 4 : 5;
@@ -6660,7 +6870,7 @@ void Runtime::openConfig(Kotonoha::SchoolDaysConfigMenuModel::Page page, bool pl
 
 void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &action) {
   using Kind = Kotonoha::SchoolDaysConfigMenuModel::ActionKind;
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   // Reject both pointer and keyboard requests before touching saved settings.
   if (action.kind == Kind::RequestWide || action.kind == Kind::RequestFull)
     return;
@@ -6747,7 +6957,7 @@ void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &ac
     // General WINDOW/FULL must also change the real Windows presentation.
     // Preserve the retail W/skin transition and use the same physical mode
     // state as Display Options; previously this was a no-op for the user.
-#if defined(_WIN32) && !defined(__ANDROID__)
+#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
     {
       auto settings = engine->GetSettings();
       const SDL_DisplayID display = DisplayIdForIndex(settings.display);
@@ -6760,17 +6970,6 @@ void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &ac
         engine->applySettings(settings);
         displayPanelSelectedResolution = -1;
       }
-      // A normal decorated SDL window is required when WINDOW is selected.
-      // Explicitly restore native borders after leaving fullscreen to avoid
-      // preserving a borderless Windows style across mode changes. A desktop-
-      // sized *client* rectangle plus the caption extends above/below the
-      // display if merely centered (observed HWND y=-22 on 1366x768). Native
-      // maximization keeps the title bar and Min/Max/Close visible, while the
-      // client fills the monitor's usable work area instead of clipping it.
-      // SDL dummy/offscreen test backends have no actual Win32 caption or
-      // taskbar to maximize into. Only dispatch OS window-style requests when
-      // the active SDL video backend is really Windows; the EngineSettings
-      // transition itself is still exercised in headless regression tests.
       const char *videoDriver = SDL_GetCurrentVideoDriver();
       if (action.value == 1 && videoDriver &&
           SDL_strcmp(videoDriver, "windows") == 0) {
@@ -6780,7 +6979,20 @@ void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &ac
         if (!SDL_MaximizeWindow(&engine->GetWindow()))
           throw std::runtime_error(std::string("Maximize desktop window: ") +
                                    SDL_GetError());
+      } else if (action.value == 1 && videoDriver &&
+                 (SDL_strcmp(videoDriver, "x11") == 0 ||
+                  SDL_strcmp(videoDriver, "wayland") == 0)) {
+        (void)SDL_SetWindowBordered(&engine->GetWindow(), true);
       }
+    }
+#elif defined(SDL_PLATFORM_MACOS)
+    {
+      auto settings = engine->GetSettings();
+      settings.mode = action.value == 0 ? Kotonoha::WindowMode::Borderless
+                                        : Kotonoha::WindowMode::Windowed;
+      if (settings.mode != engine->GetSettings().mode)
+        engine->applySettings(settings);
+      displayPanelSelectedResolution = -1;
     }
 #endif
     displayAccepted = DisplayPolicy::ApplyRetailConfigRequest(
@@ -6794,9 +7006,9 @@ void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &ac
     std::string failure;
     Check(configStorage.CacheWindowMode(displayBackend.windowMode, &failure),
           failure, "School Days WindowMode cache update failed");
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
     if (!configStorage.Flush(&failure))
-      SDL_LogWarn(Kotonoha::LogUI, "School Days Android Config.DAT flush: %s",
+      SDL_LogWarn(Kotonoha::LogUI, "School Days mobile Config.DAT flush: %s",
                   failure.c_str());
 #endif
     break;
@@ -6889,7 +7101,7 @@ void Runtime::loadConfig() {
         engine->GetSettings().mode == Kotonoha::WindowMode::Windowed ? 0 : 1;
   refreshDisplayProjection();
 
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   displayAspectPreference = 2;
 #else
   displayAspectPreference = LoadRemasterAspectPreference(documents);
@@ -6901,7 +7113,7 @@ void Runtime::loadConfig() {
 }
 
 void Runtime::refreshDisplayProjection() {
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   DisplayPolicy::ConstrainAndroid(displayBackend);
 #endif
   displayState = DisplayPolicy::ProjectRetailState(displayBackend);
@@ -6909,10 +7121,10 @@ void Runtime::refreshDisplayProjection() {
 }
 
 float Runtime::narrativePresentationHeightScale() const {
-#if defined(_WIN32) && !defined(__ANDROID__)
+#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
   // In the supplied 800x600 Standard screenshot, the 800x450 picture is
   // centered with 75px bars above and below; WIDE restores full height. Keep
-  // the actual Windows fullscreen resolution unchanged and scale the complete
+  // the actual desktop fullscreen resolution unchanged and scale the complete
   // game-authored Novel frame, never crop media or subtitle glyphs.
   return engine && engine->GetSettings().mode != Kotonoha::WindowMode::Windowed &&
                  uiVariant == DisplayPolicy::Variant::Standard
@@ -6926,9 +7138,9 @@ void Runtime::cacheConfigState() {
   std::string failure;
   Check(configStorage.CacheState(config, &failure), failure,
         "School Days Config.DAT cache update failed");
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   if (!configStorage.Flush(&failure))
-    SDL_LogWarn(Kotonoha::LogUI, "School Days Android Config.DAT flush: %s",
+    SDL_LogWarn(Kotonoha::LogUI, "School Days mobile Config.DAT flush: %s",
                 failure.c_str());
 #endif
 }
@@ -7124,12 +7336,12 @@ void Runtime::openBacklog(bool playView) {
 }
 
 void Runtime::handlePanel(const Ui::Output &output) {
-#if defined(__ANDROID__) || defined(ANDROID)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
   using ConfigKind = Kotonoha::SchoolDaysConfigMenuModel::ActionKind;
   if (output.hasConfigAction &&
       (output.configAction.kind == ConfigKind::RequestWide ||
        output.configAction.kind == ConfigKind::RequestFull))
-    return; // No click cue for locked Android display options.
+    return; // No click cue for locked mobile display options.
 #endif
   playSound(output.uiSfx);
   if (output.hasSaveFeelResult) {

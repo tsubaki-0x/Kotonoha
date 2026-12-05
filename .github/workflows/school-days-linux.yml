@@ -1,0 +1,230 @@
+name: School Days HQ clean Linux packages
+
+on:
+  push:
+    branches:
+      - 'work/school-days-linux-ios-dev'
+      - 'work/school-days-linux-ios-dist'
+      - 'build/school-days-linux-dev-*'
+      - 'build/school-days-linux-dist-*'
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: School Days build variant
+        required: true
+        type: choice
+        options:
+          - DEV
+          - DIST
+        default: DEV
+
+permissions:
+  contents: read
+
+concurrency:
+  group: school-days-linux-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.variant || 'auto' }}
+  cancel-in-progress: false
+
+jobs:
+  school-days-linux:
+    name: School Days Linux x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'DIST' || 'DEV' }}
+      SD_DISTRIBUTION: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'ON' || 'OFF' }}
+      SD_ENABLE_MCP: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'OFF' || 'ON' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux build and Mesa/Xvfb test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ninja-build cmake pkg-config patchelf zip unzip curl \
+            autoconf autoconf-archive automake libtool libltdl-dev nasm yasm \
+            bison flex libssl-dev libgl1-mesa-dev libgl1-mesa-dri mesa-utils \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libxft-dev \
+            libwayland-dev libegl1-mesa-dev libfreetype-dev python3 xvfb \
+            fonts-dejavu-core
+
+      - name: Set up pinned vcpkg
+        run: |
+          git clone --quiet https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --quiet 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+
+      - name: Restore Linux vcpkg binary dependency archives
+        id: linux-deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-binary-cache/linux
+          key: kotonoha-deps-v3-linux-x64-linux-dynamic-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
+
+      - name: Precompile Linux vcpkg dependencies on cache miss
+        if: steps.linux-deps-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p vcpkg-binary-cache/linux
+          export VCPKG_BINARY_SOURCES="clear;files,$GITHUB_WORKSPACE/vcpkg-binary-cache/linux,readwrite"
+          "$VCPKG_ROOT/vcpkg" install --triplet=x64-linux-dynamic --x-feature=sdl-vcpkg \
+            "--overlay-ports=$GITHUB_WORKSPACE/vcpkg-overlays/ports"
+
+      - name: Save Linux vcpkg dependency archives
+        if: steps.linux-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-binary-cache/linux
+          key: kotonoha-deps-v3-linux-x64-linux-dynamic-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
+
+      - name: Run build metadata and isolation audits
+        run: |
+          python3 tools/ValidateBuildMetadata.py
+          python3 tools/check_xcode_sources.py
+          if [ ! -d games/air ]; then
+            python3 tools/check_sdl_cpack.py
+          fi
+          python3 tools/check_game_platform_isolation.py
+
+      - name: Configure School Days Linux (${{ env.SD_VARIANT }})
+        run: |
+          mkdir -p vcpkg-binary-cache/linux
+          export VCPKG_BINARY_SOURCES="clear;files,$GITHUB_WORKSPACE/vcpkg-binary-cache/linux,readwrite"
+          cmake -S . -B build-school-days-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=x64-linux-dynamic \
+            "-DVCPKG_MANIFEST_FEATURES=sdl-vcpkg" \
+            -DKOTONOHA_SDL_PROVIDER=VCPKG \
+            -DVCPKG_OVERLAY_PORTS="$GITHUB_WORKSPACE/vcpkg-overlays/ports" \
+            -DKOTONOHA_BUILD_ALL=OFF \
+            -DKOTONOHA_BUILD_SCHOOL_DAYS=ON \
+            -DKOTONOHA_ENABLE_UPSCALER=ON \
+            -DKOTONOHA_DISTRIBUTION_BUILD="$SD_DISTRIBUTION" \
+            -DKOTONOHA_ENABLE_MCP="$SD_ENABLE_MCP" \
+            -DKOTONOHA_DEV_CONTROL=OFF \
+            -DKOTONOHA_ENABLE_PLAYER_DUBBING=OFF \
+            -DKOTONOHA_BUNDLE_LOCAL_GAME_ASSETS=OFF \
+            -DKOTONOHA_CPACK_INCLUDE_GAME_ASSETS=OFF \
+            -DBUILD_TESTING=ON
+
+      - name: Build School Days and focused synthetic tests
+        run: |
+          set -euo pipefail
+          extra_targets=""
+          if [ "$SD_VARIANT" = "DIST" ]; then
+            extra_targets="SchoolDaysDistDebugAbsenceTest"
+          fi
+          cmake --build build-school-days-linux --parallel 3 --target \
+            SchoolDays SchoolDaysPortTest \
+            KotonohaRichPresenceTest KotonohaCommandLineTests \
+            KotonohaUpscalerPolicyTests KotonohaDirectoryTests \
+            KotonohaPendingRestartTests \
+            SchoolDaysGpkLanguageProfileTest SchoolDaysTranslationLayoutTest \
+            SchoolDaysLauncherTest SchoolDaysDisplayPolicyTest \
+            SchoolDaysConfigMenuDisplayTest SchoolDaysOverlaySelectionTest \
+            $extra_targets
+
+      - name: Audit ELF x86_64 architecture, RUNPATH, DT_NEEDED and ldd
+        run: |
+          set -euo pipefail
+          pkg=build-school-days-linux/outputs/SchoolDays
+          exe="$pkg/SchoolDays"
+          test -x "$exe"
+          test -d "$pkg/libs"
+          file "$exe" | tee "$RUNNER_TEMP/elf-file.txt"
+          grep -q 'ELF 64-bit LSB.*x86-64' "$RUNNER_TEMP/elf-file.txt"
+          readelf -d "$exe" | tee "$RUNNER_TEMP/elf-dynamic.txt"
+          grep -Eq '(RPATH|RUNPATH).*\$ORIGIN/libs' "$RUNNER_TEMP/elf-dynamic.txt"
+          if grep -Fq "$GITHUB_WORKSPACE" "$RUNNER_TEMP/elf-dynamic.txt" || \
+             grep -Fq "$RUNNER_TEMP" "$RUNNER_TEMP/elf-dynamic.txt"; then
+            echo "Build-machine path leaked into executable RUNPATH/RPATH" >&2
+            exit 1
+          fi
+          ldd "$exe" | tee "$RUNNER_TEMP/elf-ldd.txt"
+          if grep -q 'not found' "$RUNNER_TEMP/elf-ldd.txt"; then
+            echo "Unresolved shared library in SchoolDays ELF" >&2
+            exit 1
+          fi
+          for so in "$pkg"/libs/*.so*; do
+            [ -f "$so" ] && [ ! -L "$so" ] || continue
+            readelf -d "$so" > "$RUNNER_TEMP/so-dyn.txt"
+            if grep -Fq "$GITHUB_WORKSPACE" "$RUNNER_TEMP/so-dyn.txt" || \
+               grep -Fq "$RUNNER_TEMP" "$RUNNER_TEMP/so-dyn.txt"; then
+              echo "Build-machine path leaked into $so" >&2
+              exit 1
+            fi
+          done
+
+      - name: Run synthetic CTest suite (including Linux Discord IPC socket test)
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: >-
+          ctest --test-dir build-school-days-linux
+          -R '^(Kotonoha[.](RichPresence|CommandLine|UpscalerPolicy|Directories|PendingRestart|PortHelp[.]SchoolDays)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss|OverlaySelection|DistDebugAbsence)|SchoolDays(PortTest|LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
+          --output-on-failure --no-tests=error
+
+      - name: Test moved/relocated package under Xvfb + Mesa OpenGL and Software
+        run: |
+          set -euo pipefail
+          moved="$RUNNER_TEMP/relocated-schooldays-qa"
+          rm -rf "$moved"
+          cp -a build-school-days-linux/outputs/SchoolDays "$moved"
+          # Ensure a real font is present in the relocated smoke copy
+          mkdir -p "$moved/assets/fonts"
+          if [ ! -s "$moved/assets/fonts/NotoSansJP-Regular.ttf" ]; then
+            cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
+              "$moved/assets/fonts/NotoSansJP-Regular.ttf"
+          fi
+          # Verify ldd resolves exclusively against relocated libs/ or system libs
+          ldd "$moved/SchoolDays" | tee "$RUNNER_TEMP/moved-ldd.txt"
+          if grep -Fq "$GITHUB_WORKSPACE" "$RUNNER_TEMP/moved-ldd.txt"; then
+            echo "Relocated binary still resolved build-tree libraries" >&2
+            exit 1
+          fi
+          # Working-directory independence: run from /tmp
+          (cd /tmp && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$moved/SchoolDays" --help > "$RUNNER_TEMP/help.txt")
+          if [ "$SD_VARIANT" = "DIST" ]; then
+            if grep -Eq -- '(--node|--dump-ktrf|--mcp|--log)' "$RUNNER_TEMP/help.txt"; then
+              echo "DEV-only CLI option leaked into DIST --help" >&2
+              exit 1
+            fi
+          else
+            grep -Fq -- '--node' "$RUNNER_TEMP/help.txt"
+            grep -Fq -- '--mcp' "$RUNNER_TEMP/help.txt"
+          fi
+          # Graphical Xvfb + Mesa llvmpipe OpenGL & Software help/startup probe
+          xvfb-run -a -s "-screen 0 1280x720x24" env \
+            LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy \
+            "$moved/SchoolDays" --help >/dev/null
+          echo "Relocated Xvfb/Mesa Linux package checks passed"
+
+      - name: Package clean Linux x86_64 application
+        run: |
+          set -euo pipefail
+          rm -rf package release
+          mkdir -p package/game-assets package/licenses release
+          cp -a build-school-days-linux/outputs/SchoolDays/SchoolDays package/
+          cp -a build-school-days-linux/outputs/SchoolDays/libs package/
+          cp games/school-days/game-assets/school-days-hq.ktnroute package/game-assets/
+          cp games/school-days/game-assets/styles.ass package/game-assets/
+          cp LICENSE THIRD_PARTY_NOTICES.md package/licenses/
+          cp assets/Anime4K/LICENSE-Anime4K.txt assets/ArtCNN/LICENSE-ArtCNN.txt package/licenses/
+          if find package -type f \( -iname '*.gpk' -o -iname '*.wmv' -o -iname '*.ors' \) | grep -q .; then
+            echo 'Unexpected commercial game data in clean package' >&2
+            exit 1
+          fi
+          zip_name="SchoolDaysHQ-Linux-${SD_VARIANT}-x86_64-clean.zip"
+          (cd package && zip -qr --symlinks "../release/$zip_name" .)
+          (cd release && sha256sum "$zip_name" > "$zip_name.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SchoolDaysHQ-Linux-${{ env.SD_VARIANT }}-x86_64-clean
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14

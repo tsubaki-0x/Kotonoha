@@ -1,0 +1,14 @@
+#include "Game.iOS.xcconfig"
+
+SWIFT_VERSION = 5.0
+SWIFT_OBJC_BRIDGING_HEADER = $(KOTONOHA_ROOT)/games/school-days/ios/SchoolDaysIOSBridge.h
+CLANG_ENABLE_MODULES = YES
+OTHER_LDFLAGS = $(inherited) -framework AVFoundation -framework UniformTypeIdentifiers -framework SwiftUI
+// Support DEV vs DIST overrides from xcodebuild command-line flags without
+// duplicating targets. DEV defaults to me.hirameki.kotonoha.schooldays.
+KOTONOHA_SCHOOL_DAYS_IOS_BUNDLE_ID = me.hirameki.kotonoha.schooldays
+PRODUCT_BUNDLE_IDENTIFIER = $(KOTONOHA_SCHOOL_DAYS_IOS_BUNDLE_ID)
+KOTONOHA_SCHOOL_DAYS_EXTRA_DEFS =
+KOTONOHA_SCHOOL_DAYS_EXTRA_SWIFT_FLAGS =
+GCC_PREPROCESSOR_DEFINITIONS = $(inherited) $(KOTONOHA_SCHOOL_DAYS_EXTRA_DEFS)
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(KOTONOHA_SCHOOL_DAYS_EXTRA_SWIFT_FLAGS)

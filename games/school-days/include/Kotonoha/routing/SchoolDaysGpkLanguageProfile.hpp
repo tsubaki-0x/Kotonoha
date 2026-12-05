@@ -1,5 +1,8 @@
 #pragma once
 
+#include <Kotonoha/Filesystem/StoragePaths.hpp>
+#include <Kotonoha/routing/SchoolDaysPlatform.hpp>
+
 // School Days-specific, opt-in native translation packs. Generic Kotonoha
 // EngineSettings and its JSON translation format remain untouched. The
 // launcher stores only a locale ID in the game profile; no absolute paths to
@@ -122,10 +125,48 @@ inline void ValidateBasename(const std::string &filename,
                                 " translation filename");
 }
 
-inline fs::path Translations(const std::string &settingsFile) {
+inline fs::path BundleTranslationsDirectory(const fs::path &resources) {
+  if (resources.empty()) return {};
+  const auto contents = resources.parent_path();
+  const auto bundle = contents.parent_path();
+  if (resources.filename() != "Resources" || contents.filename() != "Contents" ||
+      bundle.extension() != ".app")
+    return {};
+  return bundle.parent_path() / "translations";
+}
+
+inline fs::path InstallationTranslationsDirectory(const fs::path &resources) {
+  if (resources.empty()) return {};
+  const auto bundled = BundleTranslationsDirectory(resources);
+  if (!bundled.empty()) return bundled;
+  return resources / "translations";
+}
+
+inline fs::path Translations(const std::string &settingsFile,
+                             const fs::path &resourcesOverride = {}) {
   if (settingsFile.empty())
     throw std::invalid_argument("School Days translation requires settings path");
-  return fs::path(settingsFile).parent_path() / "translations";
+  const auto userTranslations =
+      fs::path(settingsFile).parent_path() / "translations";
+  // Player-managed copies take precedence. Packaged Linux and macOS builds
+  // keep translations beside the executable or .app bundle, outside writable
+  // XDG/Application Support directories. iOS checks Documents/SchoolDaysHQ too.
+  if (detail::CheckedDirectory(userTranslations)) return userTranslations;
+#if KOTONOHA_SCHOOL_DAYS_IOS
+  const auto iosRoot =
+      fs::path(settingsFile).parent_path() / "SchoolDaysHQ" / "translations";
+  if (detail::CheckedDirectory(iosRoot)) return iosRoot;
+#endif
+#if defined(__APPLE__) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+  const auto resources = resourcesOverride.empty()
+                             ? Kotonoha::resourceDirectory()
+                             : resourcesOverride;
+  const auto packaged = InstallationTranslationsDirectory(resources);
+  if (!packaged.empty() && detail::CheckedDirectory(packaged)) return packaged;
+#else
+  (void)resourcesOverride;
+#endif
+  return userTranslations;
 }
 
 inline fs::path Locate(const fs::path &root, const std::string &subfolder,

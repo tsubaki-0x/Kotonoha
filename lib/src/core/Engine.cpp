@@ -7,6 +7,7 @@
 #include <Kotonoha/components/VNTextBox.hpp>
 #include <Kotonoha/core/Config.hpp>
 #include <Kotonoha/core/Engine.hpp>
+#include <Kotonoha/core/RenderVSyncPolicy.hpp>
 #include <Kotonoha/core/UI.hpp>
 #if !defined(KOTONOHA_DISTRIBUTION_BUILD)
 #include <Kotonoha/debug/DebugOverlay.hpp>
@@ -17,6 +18,9 @@
 #include <Kotonoha/events/BackAction.hpp>
 #if !defined(KOTONOHA_DISTRIBUTION_BUILD)
 #include <Kotonoha/mcp/MCPServer.hpp>
+#endif
+#if defined(__APPLE__)
+#include <Kotonoha/media/upscaling/MetalFXUpscaler.hpp>
 #endif
 #include <Kotonoha/mobile/AndroidDisplay.hpp>
 #include <Kotonoha/script/TimelinePlayer.hpp>
@@ -234,7 +238,8 @@ Engine::Engine(Runtime &run, EngineOptions options)
     : runtime(run), log(options.logPath), session(runtime),
       assets(options.assets ? std::move(options.assets)
                             : std::make_shared<FileSystemAssetProvider>()),
-      settings(options.settings), settingsPath(options.settingsPath) {
+      settings(options.settings), settingsPath(options.settingsPath),
+      settingsWriterForTesting(std::move(options.settingsWriterForTesting)) {
   if (!options.subtitleStylePath.empty())
     subtitleStyle = AssStyle::load(options.subtitleStylePath);
   if (settingsPath.empty() && options.persistSettings)
@@ -286,8 +291,8 @@ Engine::Engine(Runtime &run, EngineOptions options)
   if (!options.translationPath.empty())
     translation.load(options.translationPath);
   SDL_WindowFlags graphicsFlags = 0;
-#if KOTONOHA_ENABLE_UPSCALER
-  if (isMobilePlatform() && settings.upscaling.backend == UpscaleBackend::MPV &&
+#if KOTONOHA_ENABLE_UPSCALER && (defined(__ANDROID__) || defined(ANDROID))
+  if (settings.upscaling.backend == UpscaleBackend::MPV &&
       options.rendererOverride.empty())
     settings.renderer = "opengles2";
 #endif
@@ -469,8 +474,31 @@ void Engine::applyWindowSettings(const EngineSettings &value, bool geometry) {
   }
   int vsync = 0;
   check(SDL_GetRenderVSync(renderer.get(), &vsync), "Get VSync");
-  if (vsync != (value.vsync ? 1 : 0))
-    check(SDL_SetRenderVSync(renderer.get(), value.vsync ? 1 : 0), "Set VSync");
+  const char *rendererName = SDL_GetRendererName(renderer.get());
+#if defined(SDL_PLATFORM_MACOS) ||                                             \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+  constexpr bool applePlatform = true;
+#else
+  constexpr bool applePlatform = false;
+#endif
+  if (ShouldApplyRenderVSync(rendererName, vsync, value.vsync, settings.vsync,
+                             applePlatform) &&
+      !SDL_SetRenderVSync(renderer.get(), value.vsync ? 1 : 0)) {
+#if defined(SDL_PLATFORM_MACOS) ||                                             \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+    if (rendererName && SDL_strcmp(rendererName, "software") == 0) {
+      SDL_LogWarn(LogCore,
+                  "The Apple software renderer rejected VSync; continuing "
+                  "with SDL's available presentation pacing: %s",
+                  SDL_GetError());
+      SDL_ClearError();
+    } else {
+      check(false, "Set VSync");
+    }
+#else
+    check(false, "Set VSync");
+#endif
+  }
 #if defined(__ANDROID__) || defined(ANDROID)
   // Android physical refresh selection is a Window/Surface preference and is
   // not reliably represented by SDL's desktop fullscreen mode API. Re-apply
@@ -565,8 +593,136 @@ void Engine::applySettings(const EngineSettings &value, bool persist) {
 }
 
 void Engine::saveSettings() const {
-  if (!settingsPath.empty())
-    settings.save(settingsPath);
+  saveSettingsSnapshot(settings, pendingRestartSettings);
+}
+
+void Engine::saveSettingsSnapshot(
+    const EngineSettings &live,
+    const std::optional<EngineSettings> &pending) const {
+  if (settingsPath.empty())
+    return;
+  auto persisted = live;
+  if (pending) {
+    persisted.renderer = pending->renderer;
+    persisted.upscaling = pending->upscaling;
+    persisted.renderScale = pending->renderScale;
+  }
+  if (settingsWriterForTesting)
+    settingsWriterForTesting(persisted);
+  else
+    persisted.save(settingsPath);
+}
+
+void Engine::setPendingRestartSettings(const EngineSettings &value) {
+  value.validate();
+  const auto previous = pendingRestartSettings;
+  pendingRestartSettings = value;
+  try {
+    saveSettings();
+  } catch (const std::exception &error) {
+    const std::string failure = error.what();
+    pendingRestartSettings = previous;
+    try {
+      saveSettings();
+    } catch (const std::exception &rollback) {
+      throw std::runtime_error(
+          failure + "; persisted pending-settings rollback failed: " +
+          rollback.what());
+    }
+    throw;
+  }
+}
+
+void Engine::applySettingsAndSetPendingRestart(const EngineSettings &live,
+                                               const EngineSettings &pending) {
+  pending.validate();
+  const auto previousSettings = settings;
+  const auto previousPending = pendingRestartSettings;
+  applySettings(live, false);
+  try {
+    setPendingRestartSettings(pending);
+  } catch (const std::exception &error) {
+    const std::string failure = error.what();
+    pendingRestartSettings = previousPending;
+    std::string liveRollbackFailure;
+    try {
+      applySettings(previousSettings, false);
+    } catch (const std::exception &rollback) {
+      liveRollbackFailure = rollback.what();
+    }
+    std::string persistedRollbackFailure;
+    try {
+      saveSettingsSnapshot(previousSettings, previousPending);
+    } catch (const std::exception &rollback) {
+      persistedRollbackFailure = rollback.what();
+    }
+    if (!liveRollbackFailure.empty() || !persistedRollbackFailure.empty()) {
+      auto message = failure;
+      if (!liveRollbackFailure.empty())
+        message += "; live settings rollback failed: " + liveRollbackFailure;
+      if (!persistedRollbackFailure.empty())
+        message += "; persisted live/pending rollback failed: " +
+                   persistedRollbackFailure;
+      throw std::runtime_error(message);
+    }
+    throw;
+  }
+}
+
+void Engine::clearPendingRestartSettings() {
+  if (!pendingRestartSettings)
+    return;
+  const auto previous = pendingRestartSettings;
+  pendingRestartSettings.reset();
+  try {
+    saveSettings();
+  } catch (const std::exception &error) {
+    const std::string failure = error.what();
+    pendingRestartSettings = previous;
+    try {
+      saveSettings();
+    } catch (const std::exception &rollback) {
+      throw std::runtime_error(
+          failure + "; persisted pending-settings rollback failed: " +
+          rollback.what());
+    }
+    throw;
+  }
+}
+
+void Engine::applySettingsAndClearPendingRestart(const EngineSettings &value) {
+  const auto previousSettings = settings;
+  const auto previousPending = pendingRestartSettings;
+  applySettings(value, false);
+  pendingRestartSettings.reset();
+  try {
+    saveSettings();
+  } catch (const std::exception &error) {
+    const std::string failure = error.what();
+    pendingRestartSettings = previousPending;
+    std::string liveRollbackFailure;
+    try {
+      applySettings(previousSettings, false);
+    } catch (const std::exception &rollback) {
+      liveRollbackFailure = rollback.what();
+    }
+    std::string persistedRollbackFailure;
+    try {
+      saveSettingsSnapshot(previousSettings, previousPending);
+    } catch (const std::exception &rollback) {
+      persistedRollbackFailure = rollback.what();
+    }
+    if (!liveRollbackFailure.empty() || !persistedRollbackFailure.empty()) {
+      auto message = failure;
+      if (!liveRollbackFailure.empty())
+        message += "; settings rollback failed: " + liveRollbackFailure;
+      if (!persistedRollbackFailure.empty())
+        message += "; persisted settings rollback failed: " +
+                   persistedRollbackFailure;
+      throw std::runtime_error(message);
+    }
+    throw;
+  }
 }
 
 void Engine::openSettings() {
@@ -817,7 +973,8 @@ SDL_AppResult Engine::Event(EventPtr event) {
       NormalizeControllerEvent(*event, settings.swapControllerAB);
   event = &normalized;
   session.deviceEvent(*event);
-#if defined(__ANDROID__) || defined(ANDROID)
+#if defined(__ANDROID__) || defined(ANDROID) ||                                \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
   // SDL_TOUCH_MOUSE_EVENTS is explicitly disabled by SDLSession. Ignore any
   // driver-provided touch-as-mouse events as well: this is the sole ingress for
   // physical fingers, and every native screen receives a consistent pointer.
@@ -971,7 +1128,8 @@ SDL_AppResult Engine::dispatchEvent(EventPtr event) {
         return SDL_APP_CONTINUE;
       }
     }
-#if !defined(__ANDROID__) && !defined(ANDROID)
+#if !defined(__ANDROID__) && !defined(ANDROID) &&                              \
+    !(defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
     else if (logical.type == SDL_EVENT_FINGER_DOWN) {
       const SDL_FPoint pt{logical.tfinger.x * view.x,
                           logical.tfinger.y * view.y};
@@ -1094,6 +1252,15 @@ SDL_AppResult Engine::Iterate() {
         runtime.requiresNativeTextResolution() ? 1.0f : settings.renderScale;
     const bool scaledNovel = novelScale < 0.9999f;
     const bool ownedNovel = scaledNovel || runtime.useOwnedNarrativeTarget();
+#if defined(__APPLE__)
+    const bool metalFXActive =
+        scaledNovel && upscaler->activeBackend() == UpscaleBackend::MetalFX;
+    if (!metalFXActive) {
+      metalFXTarget.reset();
+      metalFXTargetWidth = metalFXTargetHeight = 0;
+      metalFXRetryAt = 0;
+    }
+#endif
     if (ownedNovel) {
       SDL_FRect presentation{};
       if (!SDL_GetRenderLogicalPresentationRect(renderer.get(), &presentation))
@@ -1166,10 +1333,8 @@ SDL_AppResult Engine::Iterate() {
       if (!SDL_SetRenderTarget(renderer.get(), nullptr))
         throw std::runtime_error(SDL_GetError());
       configureRenderSpace(RenderSpace::Novel);
-      // The media/image upscalers have already run at their existing call
-      // sites. This copy only maps the reduced Novel raster back to the fitted
-      // physical presentation, avoiding a second upscaler pass over the whole
-      // frame.
+      // Texture-local upscalers have already run at their existing call
+      // sites. Only the whole-frame MetalFX backend may upscale here.
       const float heightScale = runtime.narrativePresentationHeightScale();
       if (!std::isfinite(heightScale) || heightScale <= 0.0f ||
           heightScale > 1.0f)
@@ -1177,7 +1342,63 @@ SDL_AppResult Engine::Iterate() {
       const SDL_FRect presentedNovel{
           0.0f, novelView.y * (1.0f - heightScale) * 0.5f,
           static_cast<float>(novelView.x), novelView.y * heightScale};
-      if (!SDL_RenderTexture(renderer.get(), novelTarget.get(), nullptr,
+      SDL_Texture *presentedTexture = novelTarget.get();
+#if defined(__APPLE__)
+      if (metalFXActive) {
+        SDL_FRect presentation{};
+        if (!SDL_GetRenderLogicalPresentationRect(renderer.get(),
+                                                  &presentation))
+          throw std::runtime_error(SDL_GetError());
+        const SDL_Point metalFXOutput = CalculateMetalFXOutputSize(
+            novelTargetWidth, novelTargetHeight, presentation.w,
+            presentation.h, heightScale, settings.upscaling.factor);
+        const int outputWidth = metalFXOutput.x;
+        const int outputHeight = metalFXOutput.y;
+        if (outputWidth > 0 && outputHeight > 0) {
+          if (metalFXTargetWidth != outputWidth ||
+              metalFXTargetHeight != outputHeight) {
+            metalFXTarget.reset();
+            metalFXTargetWidth = outputWidth;
+            metalFXTargetHeight = outputHeight;
+            metalFXRetryAt = 0;
+          }
+          if (nowMs >= metalFXRetryAt) {
+            if (!metalFXTarget) {
+              TexturePtr next(SDL_CreateTexture(
+                  renderer.get(), SDL_PIXELFORMAT_RGBA32,
+                  SDL_TEXTUREACCESS_TARGET, outputWidth, outputHeight));
+              if (next &&
+                  SDL_SetTextureScaleMode(next.get(), SDL_SCALEMODE_LINEAR) &&
+                  SDL_SetTextureBlendMode(next.get(), SDL_BLENDMODE_NONE))
+                metalFXTarget = std::move(next);
+            }
+            const bool metalFXSucceeded =
+                metalFXTarget &&
+                UpscaleWholeFrameWithMetalFX(renderer.get(), novelTarget.get(),
+                                             metalFXTarget.get());
+            if (metalFXSucceeded) {
+              presentedTexture = metalFXTarget.get();
+              metalFXRetryAt = 0;
+            } else {
+              SDL_LogWarn(LogUpscaler,
+                          "Cannot upscale Novel frame with MetalFX; using "
+                          "linear presentation: %s",
+                          SDL_GetError());
+              metalFXRetryAt = nowMs + 1000;
+            }
+            if (SDL_GetRenderTarget(renderer.get()) != nullptr &&
+                !SDL_SetRenderTarget(renderer.get(), nullptr))
+              throw std::runtime_error(SDL_GetError());
+            configureRenderSpace(RenderSpace::Novel);
+          }
+        } else {
+          metalFXTarget.reset();
+          metalFXTargetWidth = metalFXTargetHeight = 0;
+          metalFXRetryAt = 0;
+        }
+      }
+#endif
+      if (!SDL_RenderTexture(renderer.get(), presentedTexture, nullptr,
                              &presentedNovel))
         throw std::runtime_error(SDL_GetError());
     }

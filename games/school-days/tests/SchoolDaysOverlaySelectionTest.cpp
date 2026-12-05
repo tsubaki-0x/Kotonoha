@@ -50,6 +50,22 @@ int main() {
     MakeDisplayPair(standard);
     Check(SchoolDays::OverlaySelection::Select(fixture) == standard,
           "Standard overlay must beat the legacy directory");
+    const auto macBundleBase = fixture / "SchoolDays.app" / "Contents" / "MacOS";
+    const auto macInstallationRoot =
+        SchoolDays::OverlaySelection::InstallationRootFromExecutableBase(
+            macBundleBase);
+    Check(macInstallationRoot == fixture,
+          "macOS bundle executable path must resolve to its installation root");
+    Check(SchoolDays::OverlaySelection::Select(macInstallationRoot) == standard,
+          "macOS app must discover the external Display Options overlay beside the bundle");
+    auto macBundleBaseWithSeparator = macBundleBase;
+    macBundleBaseWithSeparator += fs::path::preferred_separator;
+    Check(SchoolDays::OverlaySelection::InstallationRootFromExecutableBase(
+              macBundleBaseWithSeparator) == fixture,
+          "macOS bundle path with SDL trailing separator must resolve correctly");
+    Check(SchoolDays::OverlaySelection::InstallationRootFromExecutableBase(
+              fixture / "bin") == fixture / "bin",
+          "ordinary executable directory must remain unchanged");
     Check(SchoolDays::OverlaySelection::Select(fixture, {}, false).empty(),
           "Explicit --no-asset-overlay must disable automatic selection");
 

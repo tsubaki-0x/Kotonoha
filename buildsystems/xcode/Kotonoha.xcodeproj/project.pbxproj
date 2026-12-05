@@ -1410,6 +1410,36 @@
 		D20D0899C5E814EFC1DFDD8C /* DocumentMount.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C66D4A7F7155B146D1EC6757 /* DocumentMount.cpp */; };
 		080F540815FA31C5E6C727AB /* StartupStage.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 02659DE8B6EE867EB1DF8BA6 /* StartupStage.cpp */; };
 		00A84D7790C292B992F8DBB4 /* StartupStage.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 02659DE8B6EE867EB1DF8BA6 /* StartupStage.cpp */; };
+		52850A6F7B5D79D5FE3AB0BE /* SchoolDaysDisplayNarrativeMarkup.cpp in Sources */ = {isa = PBXBuildFile; fileRef = E9DD05E9A3D328EB8D6EFC9D /* SchoolDaysDisplayNarrativeMarkup.cpp */; };
+		1BA33D88002E3E6B486C0D41 /* SchoolDaysDisplayNarrativeMarkup.cpp in Sources */ = {isa = PBXBuildFile; fileRef = E9DD05E9A3D328EB8D6EFC9D /* SchoolDaysDisplayNarrativeMarkup.cpp */; };
+		B6192ADF094A2F030C475DA3 /* SchoolDaysDisplayNarrativeMarkup.cpp in Sources */ = {isa = PBXBuildFile; fileRef = E9DD05E9A3D328EB8D6EFC9D /* SchoolDaysDisplayNarrativeMarkup.cpp */; };
+		E6E7649819CEEBE69F04D046 /* SchoolDaysDisplayNarrativeMarkup.cpp in Sources */ = {isa = PBXBuildFile; fileRef = E9DD05E9A3D328EB8D6EFC9D /* SchoolDaysDisplayNarrativeMarkup.cpp */; };
+		E4CEC874CA9792C5B7732FAB /* SchoolDaysEmbeddedAssets.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F161FF8882C4605E85CAB28B /* SchoolDaysEmbeddedAssets.cpp */; };
+		625FE5F34C5FDF0ECCB8A645 /* SchoolDaysEmbeddedAssets.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F161FF8882C4605E85CAB28B /* SchoolDaysEmbeddedAssets.cpp */; };
+		9951D768BAC8EF6E64BF9B63 /* SchoolDaysEmbeddedAssets.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F161FF8882C4605E85CAB28B /* SchoolDaysEmbeddedAssets.cpp */; };
+		782202E5FD74F87C5993C1F6 /* SchoolDaysEmbeddedAssets.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F161FF8882C4605E85CAB28B /* SchoolDaysEmbeddedAssets.cpp */; };
+		DB04191E359DB01E05CE764C /* SchoolDaysLauncherLocale.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7155067464A33919A4554BEE /* SchoolDaysLauncherLocale.cpp */; };
+		E0A6877002C17F2539F2CA70 /* SchoolDaysLauncherLocale.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7155067464A33919A4554BEE /* SchoolDaysLauncherLocale.cpp */; };
+		22585E5DADB4FE5B33D676FF /* SchoolDaysLauncherLocale.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7155067464A33919A4554BEE /* SchoolDaysLauncherLocale.cpp */; };
+		1A3B7CA7D9DC1A97698DD7AD /* SchoolDaysLauncherLocale.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7155067464A33919A4554BEE /* SchoolDaysLauncherLocale.cpp */; };
+		AB5CAF7A7A7FA5A3B69D7AB5 /* SchoolDaysLxhPreference.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 49B184B8AC16F5F69C3F2B25 /* SchoolDaysLxhPreference.cpp */; };
+		78ACA99ABBBE6292F3CD85DD /* SchoolDaysLxhPreference.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 49B184B8AC16F5F69C3F2B25 /* SchoolDaysLxhPreference.cpp */; };
+		DF1A03FA56D6966EE09541F1 /* SchoolDaysLxhPreference.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 49B184B8AC16F5F69C3F2B25 /* SchoolDaysLxhPreference.cpp */; };
+		2ADD889DDA0F985B2471025D /* SchoolDaysLxhPreference.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 49B184B8AC16F5F69C3F2B25 /* SchoolDaysLxhPreference.cpp */; };
+		D9C5E4E246EF0AC0ADE12C9E /* SchoolDaysSaveProvenance.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 04275AE25EAE338BB8687680 /* SchoolDaysSaveProvenance.cpp */; };
+		BB3BA519D9166472EBD05BC6 /* SchoolDaysSaveProvenance.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 04275AE25EAE338BB8687680 /* SchoolDaysSaveProvenance.cpp */; };
+		9DA2DB3E8F9F2961274A5F03 /* SchoolDaysSaveProvenance.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 04275AE25EAE338BB8687680 /* SchoolDaysSaveProvenance.cpp */; };
+		7D76109F5352B64DE3932BE6 /* SchoolDaysSaveProvenance.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 04275AE25EAE338BB8687680 /* SchoolDaysSaveProvenance.cpp */; };
+		904CB16A9871049FEEC278F9 /* SchoolDaysTranslationCoverage.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0B8CD28C0557BADFF36BD08E /* SchoolDaysTranslationCoverage.cpp */; };
+		01A5856C47AB44BD251D8CA7 /* SchoolDaysTranslationCoverage.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0B8CD28C0557BADFF36BD08E /* SchoolDaysTranslationCoverage.cpp */; };
+		E388D7F0BEF665EC55584E73 /* SchoolDaysTranslationCoverage.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0B8CD28C0557BADFF36BD08E /* SchoolDaysTranslationCoverage.cpp */; };
+		B2EEB1B1F2A77234EB3A9D60 /* SchoolDaysTranslationCoverage.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0B8CD28C0557BADFF36BD08E /* SchoolDaysTranslationCoverage.cpp */; };
+		3CFCB88FA8192DBADD4CC3BE /* SchoolDaysIOSHost.mm in Sources */ = {isa = PBXBuildFile; fileRef = C51C75ACF8E315E7355D7DE2 /* SchoolDaysIOSHost.mm */; };
+		73C2E2608AC53D5AE071E659 /* SchoolDaysIOSLauncherStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02F2C9D5FAE2CF8BAD134E39 /* SchoolDaysIOSLauncherStrings.swift */; };
+		1D8CCDA60E782CBC1322D26D /* SchoolDaysIOSConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03889D92BE4F684FB4E937B9 /* SchoolDaysIOSConfigStore.swift */; };
+		3622F5F3B1B01DD963CAFBAD /* SchoolDaysIOSProvisioning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 312B1FDBC51AAA14F0FB3AC9 /* SchoolDaysIOSProvisioning.swift */; };
+		9EB9D1EECBECD19C70978F7A /* SchoolDaysIOSFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BAF89B81154ECAD2711A52C /* SchoolDaysIOSFolder.swift */; };
+		1C811E8189DAF6C232322C90 /* SchoolDaysIOSLauncherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1AA2D98B1DA4781F8DBEA9 /* SchoolDaysIOSLauncherView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2347,14 +2377,14 @@
 		3F5B047F1B80A04FBE672AE4 /* EmbedDokiDokiPython.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = EmbedDokiDokiPython.sh; path = Scripts/EmbedDokiDokiPython.sh; sourceTree = SOURCE_ROOT; };
 		3F69D4A6E7400A61FFE7C39C /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		3FE30BE349A80BA17071E5D0 /* game-assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "game-assets"; path = "../../games/summer-radish-vacation/game-assets"; sourceTree = SOURCE_ROOT; };
-		404AC76CB983D414A589654F /* SchoolDaysAssets.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysAssets.cpp; path = ../../modules/providers/gpk/src/SchoolDaysAssets.cpp; sourceTree = SOURCE_ROOT; };
+		404AC76CB983D414A589654F /* SchoolDaysAssets.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysAssets.cpp; path = ../../games/school-days/src/SchoolDaysAssets.cpp; sourceTree = SOURCE_ROOT; };
 		41942E0E6BF2A4A1B70F7A43 /* AudioMixer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = AudioMixer.cpp; path = ../../lib/src/media/AudioMixer.cpp; sourceTree = SOURCE_ROOT; };
 		42A921F110B7F9C2114C6268 /* SchoolDays.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SchoolDays.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4472A9E75D52E9DCED7B74D4 /* ZeroSession.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = ZeroSession.cpp; path = "../../games/zero-no-tsukaima/src/ZeroSession.cpp"; sourceTree = SOURCE_ROOT; };
 		44878821F495891FD2362550 /* SnowAssets.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SnowAssets.cpp; path = ../../modules/providers/adv/src/SnowAssets.cpp; sourceTree = SOURCE_ROOT; };
 		44E28313EBCB4F51C52A0590 /* SettingsMenu.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SettingsMenu.cpp; path = ../../lib/src/components/SettingsMenu.cpp; sourceTree = SOURCE_ROOT; };
 		4579E562C074033828A96F2B /* main.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = main.cpp; path = ../../games/n2system/src/main.cpp; sourceTree = SOURCE_ROOT; };
-		45EDF70AF5BAB139AD8D47EA /* SchoolDaysAssetMount.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysAssetMount.cpp; path = ../../modules/providers/gpk/src/SchoolDaysAssetMount.cpp; sourceTree = SOURCE_ROOT; };
+		45EDF70AF5BAB139AD8D47EA /* SchoolDaysAssetMount.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysAssetMount.cpp; path = ../../games/school-days/src/SchoolDaysAssetMount.cpp; sourceTree = SOURCE_ROOT; };
 		4852C5F0B15D0F71B3381F14 /* PfsArchive.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = PfsArchive.cpp; path = ../../modules/providers/artemis/src/PfsArchive.cpp; sourceTree = SOURCE_ROOT; };
 		497D73E81AA69211967F7D13 /* MinigameScene.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = MinigameScene.cpp; path = ../../games/amagami/src/MinigameScene.cpp; sourceTree = SOURCE_ROOT; };
 		498217BFCCA8F59BCAC414E4 /* ScriptExecutor.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = ScriptExecutor.cpp; path = ../../modules/vms/n2system/src/ScriptExecutor.cpp; sourceTree = SOURCE_ROOT; };
@@ -2521,7 +2551,7 @@
 		BAA89177157C1A92B02F0889 /* InputActions.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = InputActions.cpp; path = ../../lib/src/events/InputActions.cpp; sourceTree = SOURCE_ROOT; };
 		BB011B48CD0249D568592273 /* Game.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = Game.cpp; path = "../../games/snow-radish-vacation/src/Game.cpp"; sourceTree = SOURCE_ROOT; };
 		BB015B091994938C4CCCECA9 /* Lexer.cpp */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.cpp; name = Lexer.cpp; path = ../../modules/vms/ponscripter/src/Lexer.cpp; sourceTree = SOURCE_ROOT; };
-		BCA9A64DD44702C5B9B9668D /* SchoolDaysGpkArchive.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysGpkArchive.cpp; path = ../../modules/providers/gpk/src/SchoolDaysGpkArchive.cpp; sourceTree = SOURCE_ROOT; };
+		BCA9A64DD44702C5B9B9668D /* SchoolDaysGpkArchive.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysGpkArchive.cpp; path = ../../games/school-days/src/SchoolDaysGpkArchive.cpp; sourceTree = SOURCE_ROOT; };
 		BDB627B41F00994945F9190D /* Ps2SoundBank.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = Ps2SoundBank.cpp; path = ../../modules/formats/audio/spu/src/Ps2SoundBank.cpp; sourceTree = SOURCE_ROOT; };
 		BDD17E067A3F2802DBFF2330 /* KotonohaExample.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotonohaExample.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BE4CD7359ED5E7D6A1EBB231 /* KotonohaImGui.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = KotonohaImGui.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -2677,7 +2707,7 @@
 		F1F1F1000000000000000155 /* RemoteAssets.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = RemoteAssets.hpp; path = ../../lib/include/Kotonoha/Filesystem/RemoteAssets.hpp; sourceTree = SOURCE_ROOT; };
 		F1F1F1000000000000000156 /* SystemInfo.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = SystemInfo.hpp; path = ../../lib/include/Kotonoha/debug/SystemInfo.hpp; sourceTree = SOURCE_ROOT; };
 		F2323B73AF87856D39A096CB /* SnowComponents.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SnowComponents.cpp; path = "../../games/snow-radish-vacation/src/SnowComponents.cpp"; sourceTree = SOURCE_ROOT; };
-		F2D426AE20CF319F1A184611 /* SchoolDaysGpkIndex.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysGpkIndex.cpp; path = ../../modules/providers/gpk/src/SchoolDaysGpkIndex.cpp; sourceTree = SOURCE_ROOT; };
+		F2D426AE20CF319F1A184611 /* SchoolDaysGpkIndex.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysGpkIndex.cpp; path = ../../games/school-days/src/SchoolDaysGpkIndex.cpp; sourceTree = SOURCE_ROOT; };
 		F3D97835A95238791202E8E9 /* PcmPlayer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = PcmPlayer.cpp; path = ../../lib/src/media/PcmPlayer.cpp; sourceTree = SOURCE_ROOT; };
 		F3E089F29CF0373043C48D52 /* SchoolDaysPersistenceCodec.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysPersistenceCodec.cpp; path = "../../games/school-days/src/SchoolDaysPersistenceCodec.cpp"; sourceTree = SOURCE_ROOT; };
 		F5D0B1722C71D9F02EDB7E45 /* KotonohaExample.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotonohaExample.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -2699,6 +2729,19 @@
 		2EF2FF17DDC2EF7B54594909 /* DubbingOverlay.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = DubbingOverlay.cpp; path = ../../lib/src/debug/DubbingOverlay.cpp; sourceTree = SOURCE_ROOT; };
 		C66D4A7F7155B146D1EC6757 /* DocumentMount.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = DocumentMount.cpp; path = ../../lib/src/mobile/DocumentMount.cpp; sourceTree = SOURCE_ROOT; };
 		02659DE8B6EE867EB1DF8BA6 /* StartupStage.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = StartupStage.cpp; path = ../../lib/src/mobile/StartupStage.cpp; sourceTree = SOURCE_ROOT; };
+		EE1708F694BBCF6D05A68E89 /* SchoolDays.iOS.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = SchoolDays.iOS.xcconfig; path = Config/SchoolDays.iOS.xcconfig; sourceTree = SOURCE_ROOT; };
+		E9DD05E9A3D328EB8D6EFC9D /* SchoolDaysDisplayNarrativeMarkup.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysDisplayNarrativeMarkup.cpp; path = ../../games/school-days/src/SchoolDaysDisplayNarrativeMarkup.cpp; sourceTree = SOURCE_ROOT; };
+		F161FF8882C4605E85CAB28B /* SchoolDaysEmbeddedAssets.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysEmbeddedAssets.cpp; path = ../../games/school-days/src/SchoolDaysEmbeddedAssets.cpp; sourceTree = SOURCE_ROOT; };
+		7155067464A33919A4554BEE /* SchoolDaysLauncherLocale.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysLauncherLocale.cpp; path = ../../games/school-days/src/SchoolDaysLauncherLocale.cpp; sourceTree = SOURCE_ROOT; };
+		49B184B8AC16F5F69C3F2B25 /* SchoolDaysLxhPreference.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysLxhPreference.cpp; path = ../../games/school-days/src/SchoolDaysLxhPreference.cpp; sourceTree = SOURCE_ROOT; };
+		04275AE25EAE338BB8687680 /* SchoolDaysSaveProvenance.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysSaveProvenance.cpp; path = ../../games/school-days/src/SchoolDaysSaveProvenance.cpp; sourceTree = SOURCE_ROOT; };
+		0B8CD28C0557BADFF36BD08E /* SchoolDaysTranslationCoverage.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SchoolDaysTranslationCoverage.cpp; path = ../../games/school-days/src/SchoolDaysTranslationCoverage.cpp; sourceTree = SOURCE_ROOT; };
+		C51C75ACF8E315E7355D7DE2 /* SchoolDaysIOSHost.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = SchoolDaysIOSHost.mm; path = ../../games/school-days/ios/SchoolDaysIOSHost.mm; sourceTree = SOURCE_ROOT; };
+		02F2C9D5FAE2CF8BAD134E39 /* SchoolDaysIOSLauncherStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSLauncherStrings.swift; path = ../../games/school-days/ios/SchoolDaysIOSLauncherStrings.swift; sourceTree = SOURCE_ROOT; };
+		03889D92BE4F684FB4E937B9 /* SchoolDaysIOSConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSConfigStore.swift; path = ../../games/school-days/ios/SchoolDaysIOSConfigStore.swift; sourceTree = SOURCE_ROOT; };
+		312B1FDBC51AAA14F0FB3AC9 /* SchoolDaysIOSProvisioning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSProvisioning.swift; path = ../../games/school-days/ios/SchoolDaysIOSProvisioning.swift; sourceTree = SOURCE_ROOT; };
+		8BAF89B81154ECAD2711A52C /* SchoolDaysIOSFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSFolder.swift; path = ../../games/school-days/ios/SchoolDaysIOSFolder.swift; sourceTree = SOURCE_ROOT; };
+		FA1AA2D98B1DA4781F8DBEA9 /* SchoolDaysIOSLauncherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SchoolDaysIOSLauncherView.swift; path = ../../games/school-days/ios/SchoolDaysIOSLauncherView.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -3573,6 +3616,18 @@
 				7C2C54C4DDDC0D8F489C35C0 /* SchoolDaysTopMeterModel.cpp */,
 				7ED2CC95DA4471E479460CA0 /* SchoolDaysTopMeterRenderPlan.cpp */,
 				ABEC67FE33BE7B58E862CCDE /* main.cpp */,
+				E9DD05E9A3D328EB8D6EFC9D /* SchoolDaysDisplayNarrativeMarkup.cpp */,
+				F161FF8882C4605E85CAB28B /* SchoolDaysEmbeddedAssets.cpp */,
+				7155067464A33919A4554BEE /* SchoolDaysLauncherLocale.cpp */,
+				49B184B8AC16F5F69C3F2B25 /* SchoolDaysLxhPreference.cpp */,
+				04275AE25EAE338BB8687680 /* SchoolDaysSaveProvenance.cpp */,
+				0B8CD28C0557BADFF36BD08E /* SchoolDaysTranslationCoverage.cpp */,
+				C51C75ACF8E315E7355D7DE2 /* SchoolDaysIOSHost.mm */,
+				02F2C9D5FAE2CF8BAD134E39 /* SchoolDaysIOSLauncherStrings.swift */,
+				03889D92BE4F684FB4E937B9 /* SchoolDaysIOSConfigStore.swift */,
+				312B1FDBC51AAA14F0FB3AC9 /* SchoolDaysIOSProvisioning.swift */,
+				8BAF89B81154ECAD2711A52C /* SchoolDaysIOSFolder.swift */,
+				FA1AA2D98B1DA4781F8DBEA9 /* SchoolDaysIOSLauncherView.swift */,
 			);
 			name = SchoolDays;
 			sourceTree = "<group>";
@@ -3913,6 +3968,7 @@
 				CA724C7A46AD813CC2458311 /* ImGui.iOS.xcconfig */,
 				1D0C1E5C0F9A1B2C3D4E5001 /* DokiDoki.macOS.xcconfig */,
 				1D0C1E5C0F9A1B2C3D4E5002 /* DokiDoki.iOS.xcconfig */,
+				EE1708F694BBCF6D05A68E89 /* SchoolDays.iOS.xcconfig */,
 			);
 			name = Configurations;
 			sourceTree = "<group>";
@@ -7211,7 +7267,6 @@
 				11D05086AB5E363D625F5286 /* SchoolDaysScenes.cpp in Sources */,
 				0D8F4048B0B691D98C4BA122 /* SchoolDaysSubtitleTypography.cpp in Sources */,
 				C179598D0BB11CAE1B96FAF4 /* SchoolDaysSaveMetadataState.cpp in Sources */,
-				B60DF82289FA3D336B6B8F86 /* SchoolDaysBackLogEngine.cpp in Sources */,
 				F0F1CDE8F744B3FECE4703C9 /* SchoolDaysPersistenceCodec.cpp in Sources */,
 				82D33007FEF102B92EB7C1AA /* SchoolDaysCmap.cpp in Sources */,
 				74C9A2B46EFA437A7FBB9B91 /* SchoolDaysTitleRenderPlan.cpp in Sources */,
@@ -7243,14 +7298,18 @@
 				367F23F2EADBAC65A8B9D09A /* SchoolDaysAssetMount.cpp in Sources */,
 				ADBDB12B328158321AB4D611 /* SchoolDaysGpkIndex.cpp in Sources */,
 				2E694F203FE4557298628D29 /* SchoolDaysAssets.cpp in Sources */,
-				50AA247654C5C3A833B34A84 /* CzImage.cpp in Sources */,
-				AB1A5284A042F4F8EDE5A1ED /* LucaSystemAssets.cpp in Sources */,
-				F3000000000000000000006C /* Codec.cpp in Sources */,
-				F3000000000000000000006D /* Images.cpp in Sources */,
-				348EB5FD8D3CC0D0F4B5C9E5 /* SummerAssets.cpp in Sources */,
-				AA5500000000000000000041 /* MeoAudio.cpp in Sources */,
-				AA5500000000000000000011 /* Pack.cpp in Sources */,
-				E90082B57397BD769A9487F1 /* KagScript.cpp in Sources */,
+				52850A6F7B5D79D5FE3AB0BE /* SchoolDaysDisplayNarrativeMarkup.cpp in Sources */,
+				E4CEC874CA9792C5B7732FAB /* SchoolDaysEmbeddedAssets.cpp in Sources */,
+				DB04191E359DB01E05CE764C /* SchoolDaysLauncherLocale.cpp in Sources */,
+				AB5CAF7A7A7FA5A3B69D7AB5 /* SchoolDaysLxhPreference.cpp in Sources */,
+				D9C5E4E246EF0AC0ADE12C9E /* SchoolDaysSaveProvenance.cpp in Sources */,
+				904CB16A9871049FEEC278F9 /* SchoolDaysTranslationCoverage.cpp in Sources */,
+				3CFCB88FA8192DBADD4CC3BE /* SchoolDaysIOSHost.mm in Sources */,
+				73C2E2608AC53D5AE071E659 /* SchoolDaysIOSLauncherStrings.swift in Sources */,
+				1D8CCDA60E782CBC1322D26D /* SchoolDaysIOSConfigStore.swift in Sources */,
+				3622F5F3B1B01DD963CAFBAD /* SchoolDaysIOSProvisioning.swift in Sources */,
+				9EB9D1EECBECD19C70978F7A /* SchoolDaysIOSFolder.swift in Sources */,
+				1C811E8189DAF6C232322C90 /* SchoolDaysIOSLauncherView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -7819,7 +7878,6 @@
 				B6B600000000000000000056 /* SchoolDaysAssets.cpp in Sources */,
 				B6B600000000000000000057 /* SchoolDaysAtomicFile.cpp in Sources */,
 				B6B600000000000000000058 /* SchoolDaysBackLog.cpp in Sources */,
-				B6B600000000000000000059 /* SchoolDaysBackLogEngine.cpp in Sources */,
 				B6B60000000000000000005A /* SchoolDaysBackLogPresenter.cpp in Sources */,
 				B6B60000000000000000005B /* SchoolDaysBackRules.cpp in Sources */,
 				B6B60000000000000000005C /* SchoolDaysChoiceTextPlan.cpp in Sources */,
@@ -7926,6 +7984,12 @@
 				E8A000000000000000000011 /* LauncherBridge.cpp in Sources */,
 				A1AC00000000000000000001 /* KotonohaMacLauncherView.swift in Sources */,
 				A1AC00000000000000000002 /* KotonohaMacLauncherHost.mm in Sources */,
+				B6192ADF094A2F030C475DA3 /* SchoolDaysDisplayNarrativeMarkup.cpp in Sources */,
+				9951D768BAC8EF6E64BF9B63 /* SchoolDaysEmbeddedAssets.cpp in Sources */,
+				22585E5DADB4FE5B33D676FF /* SchoolDaysLauncherLocale.cpp in Sources */,
+				DF1A03FA56D6966EE09541F1 /* SchoolDaysLxhPreference.cpp in Sources */,
+				9DA2DB3E8F9F2961274A5F03 /* SchoolDaysSaveProvenance.cpp in Sources */,
+				E388D7F0BEF665EC55584E73 /* SchoolDaysTranslationCoverage.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -8116,7 +8180,6 @@
 				D7D700000000000000000063 /* SchoolDaysAssets.cpp in Sources */,
 				D7D700000000000000000064 /* SchoolDaysAtomicFile.cpp in Sources */,
 				D7D700000000000000000065 /* SchoolDaysBackLog.cpp in Sources */,
-				D7D700000000000000000066 /* SchoolDaysBackLogEngine.cpp in Sources */,
 				D7D700000000000000000067 /* SchoolDaysBackLogPresenter.cpp in Sources */,
 				D7D700000000000000000068 /* SchoolDaysBackRules.cpp in Sources */,
 				D7D700000000000000000069 /* SchoolDaysChoiceTextPlan.cpp in Sources */,
@@ -8224,6 +8287,12 @@
 				E8A000000000000000000021 /* KotonohaIOSBookmarkStore.swift in Sources */,
 				E8A000000000000000000023 /* KotonohaLauncherView.swift in Sources */,
 				E8A000000000000000000025 /* KotonohaIOSLauncherHost.mm in Sources */,
+				E6E7649819CEEBE69F04D046 /* SchoolDaysDisplayNarrativeMarkup.cpp in Sources */,
+				782202E5FD74F87C5993C1F6 /* SchoolDaysEmbeddedAssets.cpp in Sources */,
+				1A3B7CA7D9DC1A97698DD7AD /* SchoolDaysLauncherLocale.cpp in Sources */,
+				2ADD889DDA0F985B2471025D /* SchoolDaysLxhPreference.cpp in Sources */,
+				7D76109F5352B64DE3932BE6 /* SchoolDaysSaveProvenance.cpp in Sources */,
+				B2EEB1B1F2A77234EB3A9D60 /* SchoolDaysTranslationCoverage.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -8364,7 +8433,6 @@
 				6861AD00A26DC9F88A8A0D4C /* SchoolDaysScenes.cpp in Sources */,
 				D99953AF762AB6E321E44968 /* SchoolDaysSubtitleTypography.cpp in Sources */,
 				E006D43610FC462A42F8A733 /* SchoolDaysSaveMetadataState.cpp in Sources */,
-				DF24F5473CE0C7857BF08798 /* SchoolDaysBackLogEngine.cpp in Sources */,
 				C9446E4D79741EBFF055D506 /* SchoolDaysPersistenceCodec.cpp in Sources */,
 				96C159F5FF28F5CBD600C21E /* SchoolDaysCmap.cpp in Sources */,
 				DF08C9EB5D22795BDE445FBF /* SchoolDaysTitleRenderPlan.cpp in Sources */,
@@ -8396,14 +8464,12 @@
 				31E5CF84AF3E14392FCA5831 /* SchoolDaysAssetMount.cpp in Sources */,
 				23F0AC917BA96E9766D48B98 /* SchoolDaysGpkIndex.cpp in Sources */,
 				031FF9214A409617C5CB54D3 /* SchoolDaysAssets.cpp in Sources */,
-				C8C705E1B08B33DCD4D64D79 /* CzImage.cpp in Sources */,
-				BE7E24BBDA307966F0373D47 /* LucaSystemAssets.cpp in Sources */,
-				F30000000000000000000064 /* Codec.cpp in Sources */,
-				F30000000000000000000065 /* Images.cpp in Sources */,
-				0D44326F6EB577A66F6FAFE8 /* SummerAssets.cpp in Sources */,
-				AA5500000000000000000040 /* MeoAudio.cpp in Sources */,
-				AA5500000000000000000015 /* Pack.cpp in Sources */,
-				C9305EC51C082F6A0E63D6A9 /* KagScript.cpp in Sources */,
+				1BA33D88002E3E6B486C0D41 /* SchoolDaysDisplayNarrativeMarkup.cpp in Sources */,
+				625FE5F34C5FDF0ECCB8A645 /* SchoolDaysEmbeddedAssets.cpp in Sources */,
+				E0A6877002C17F2539F2CA70 /* SchoolDaysLauncherLocale.cpp in Sources */,
+				78ACA99ABBBE6292F3CD85DD /* SchoolDaysLxhPreference.cpp in Sources */,
+				BB3BA519D9166472EBD05BC6 /* SchoolDaysSaveProvenance.cpp in Sources */,
+				01A5856C47AB44BD251D8CA7 /* SchoolDaysTranslationCoverage.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -9216,7 +9282,7 @@
 		};
 		4D6E3C932F372AEB8D52E3A1 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 654C3BE6FE0CF6A920C6F057 /* Game.iOS.xcconfig */;
+			baseConfigurationReference = EE1708F694BBCF6D05A68E89 /* SchoolDays.iOS.xcconfig */;
 			buildSettings = {
 				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
 				CODE_SIGN_STYLE = Automatic;
@@ -9228,7 +9294,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				KOTONOHA_GAME_DIR = "school-days";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = me.hirameki.kotonoha.schooldays;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KOTONOHA_SCHOOL_DAYS_IOS_BUNDLE_ID)";
 				PRODUCT_NAME = SchoolDays;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = NO;
@@ -9709,7 +9775,7 @@
 		};
 		9CAEE6609C7AFACDFFDEAE37 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 654C3BE6FE0CF6A920C6F057 /* Game.iOS.xcconfig */;
+			baseConfigurationReference = EE1708F694BBCF6D05A68E89 /* SchoolDays.iOS.xcconfig */;
 			buildSettings = {
 				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
 				CODE_SIGN_STYLE = Automatic;
@@ -9721,7 +9787,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				KOTONOHA_GAME_DIR = "school-days";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = me.hirameki.kotonoha.schooldays;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KOTONOHA_SCHOOL_DAYS_IOS_BUNDLE_ID)";
 				PRODUCT_NAME = SchoolDays;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = NO;

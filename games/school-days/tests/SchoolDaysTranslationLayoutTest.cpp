@@ -243,6 +243,61 @@ void TestUnsafePathsFailClosed() {
                 "Case-mismatched organized JSON silently selected flat fallback");
 }
 
+void TestExternalInstallationTranslationsFallback() {
+  Scratch temp;
+  const auto userData = temp.folder / "user-data";
+  fs::create_directories(userData);
+  const auto settings = (userData / "settings.json").string();
+  const auto installation = temp.folder / "SchoolDaysHQ-macOS";
+  const auto resources =
+      installation / "SchoolDays.app" / "Contents" / "Resources";
+  const auto bundledTranslations = installation / "translations";
+  temp.Write(bundledTranslations / "jsons" / "es.json", "{}");
+  temp.Write(bundledTranslations / "scripts" / "Script - Spanish.GPK");
+
+  Require(Profile::detail::BundleTranslationsDirectory(resources) ==
+              bundledTranslations,
+          "macOS bundle path did not resolve the external installation translations folder");
+  const auto linuxInstall = temp.folder / "SchoolDaysHQ-Linux";
+  const auto linuxTranslations = linuxInstall / "translations";
+  temp.Write(linuxTranslations / "jsons" / "pt-BR.json", "{}");
+  temp.Write(linuxTranslations / "scripts" / "Script - Brazilian.GPK");
+  Require(Profile::detail::InstallationTranslationsDirectory(linuxInstall) ==
+              linuxTranslations,
+          "Linux installation path did not resolve adjacent translations folder");
+#if defined(__APPLE__)
+  const auto selected =
+      Profile::detail::Translations(settings, resources);
+  Require(selected == bundledTranslations &&
+              Profile::detail::Locate(selected, "jsons", "es.json") ==
+                  bundledTranslations / "jsons" / "es.json" &&
+              Profile::detail::Locate(selected, "scripts",
+                                      "Script - Spanish.GPK") ==
+                  bundledTranslations / "scripts" / "Script - Spanish.GPK",
+          "Clean macOS package could not discover its external JSON/GPK translations");
+#elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+  const auto selected =
+      Profile::detail::Translations(settings, linuxInstall);
+  Require(selected == linuxTranslations &&
+              Profile::detail::Locate(selected, "jsons", "pt-BR.json") ==
+                  linuxTranslations / "jsons" / "pt-BR.json" &&
+              Profile::detail::Locate(selected, "scripts",
+                                      "Script - Brazilian.GPK") ==
+                  linuxTranslations / "scripts" / "Script - Brazilian.GPK",
+          "Linux package could not discover its external JSON/GPK translations");
+#endif
+#if defined(__APPLE__) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+  const auto userTranslations = userData / "translations";
+  temp.Write(userTranslations / "jsons" / "ru.json", "{}");
+  Require(Profile::detail::Translations(settings, linuxInstall) ==
+              userTranslations,
+          "Player-managed translations must take precedence over packaged defaults");
+#endif
+  Require(Profile::detail::BundleTranslationsDirectory(
+              temp.folder / "not-a-bundle" / "Resources").empty(),
+          "An ordinary Resources directory was mistaken for a macOS app bundle");
+}
+
 } // namespace
 
 int main() {
@@ -251,6 +306,7 @@ int main() {
     TestOrganizedAndLegacyFallback();
     TestMatchingLxhJsonAndReviewManifests();
     TestUnsafePathsFailClosed();
+    TestExternalInstallationTranslationsFallback();
     std::cout << "SchoolDaysTranslationLayoutTest PASS\n";
   } catch (const std::exception &error) {
     std::cerr << "SchoolDaysTranslationLayoutTest FAIL: " << error.what()
