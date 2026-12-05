@@ -299,13 +299,14 @@ final class SchoolDaysIOSConfigStore {
                 guard let base = srcBuf.baseAddress else { return false }
                 stream.next_in = UnsafeMutablePointer<Bytef>(mutating: base.assumingMemoryBound(to: Bytef.self))
                 stream.avail_in = uInt(compressed.count)
+                let chunkCapacity = chunk.count
                 while true {
                     let status: Int32 = chunk.withUnsafeMutableBytes { dstBuf in
                         stream.next_out = dstBuf.baseAddress!.assumingMemoryBound(to: Bytef.self)
-                        stream.avail_out = uInt(chunk.count)
+                        stream.avail_out = uInt(chunkCapacity)
                         return inflate(&stream, Z_NO_FLUSH)
                     }
-                    let produced = chunk.count - Int(stream.avail_out)
+                    let produced = chunkCapacity - Int(stream.avail_out)
                     if produced > 0 {
                         output.append(chunk, count: produced)
                         if output.count > 1024 * 1024 { return false }
