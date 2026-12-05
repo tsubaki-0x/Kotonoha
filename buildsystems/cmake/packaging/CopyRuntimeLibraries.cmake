@@ -150,7 +150,49 @@ file(GET_RUNTIME_DEPENDENCIES
         PRE_EXCLUDE_REGEXES ${pre_exclude}
         POST_EXCLUDE_REGEXES ${post_exclude}
         RESOLVED_DEPENDENCIES_VAR resolved
-        UNRESOLVED_DEPENDENCIES_VAR unresolved)
+        UNRESOLVED_DEPENDENCIES_VAR unresolved
+        CONFLICTING_DEPENDENCIES_PREFIX _unix_conflicts)
+
+# When both a build/vcpkg shared library and a host system library share the
+# same SONAME (for example libjson-c.so.5 on Linux), prefer the deployable
+# build or vcpkg copy so the packaged binary uses the ABI it linked against.
+foreach(_lib_name IN LISTS _unix_conflicts_FILENAMES)
+    set(_candidates "${_unix_conflicts_${_lib_name}}")
+    set(_deployable_candidates "")
+    foreach(_candidate IN LISTS _candidates)
+        kotonoha_library_is_deployable("${_candidate}" _deployable)
+        if(_deployable AND EXISTS "${_candidate}")
+            list(APPEND _deployable_candidates "${_candidate}")
+        endif()
+    endforeach()
+    if(_deployable_candidates)
+        set(_chosen "")
+        set(_expected_realpath "")
+        set(_expected_hash "")
+        foreach(_candidate IN LISTS _deployable_candidates)
+            get_filename_component(_candidate_real "${_candidate}" REALPATH)
+            file(SHA256 "${_candidate_real}" _candidate_hash)
+            if(NOT _chosen)
+                set(_chosen "${_candidate}")
+                set(_expected_realpath "${_candidate_real}")
+                set(_expected_hash "${_candidate_hash}")
+            elseif(NOT _candidate_real STREQUAL _expected_realpath AND
+                   NOT _candidate_hash STREQUAL _expected_hash)
+                message(FATAL_ERROR
+                    "[Kotonoha] Conflicting deployable runtime libraries for "
+                    "${_lib_name}: ${_deployable_candidates}")
+            endif()
+        endforeach()
+        message(STATUS
+            "[Kotonoha] Resolved runtime library conflict for ${_lib_name}: "
+            "using ${_chosen}")
+        list(APPEND resolved "${_chosen}")
+    else()
+        message(VERBOSE
+            "[Kotonoha] Host-only runtime library conflict ignored for "
+            "${_lib_name}: ${_candidates}")
+    endif()
+endforeach()
 
 if(unresolved)
     message(STATUS "[Kotonoha] Unresolved runtime libraries for ${EXECUTABLE}: ${unresolved}")
