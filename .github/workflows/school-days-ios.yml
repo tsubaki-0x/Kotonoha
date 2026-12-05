@@ -67,7 +67,9 @@ jobs:
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
 
-      - uses: actions/cache@v4
+      - name: Restore iOS vcpkg binary dependency archives
+        id: ios-deps-cache
+        uses: actions/cache/restore@v4
         with:
           path: vcpkg-binary-cache/ios
           key: kotonoha-deps-v2-ios-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
@@ -90,6 +92,13 @@ jobs:
             --overlay-ports="$GITHUB_WORKSPACE/vcpkg-overlays/ports" \
             --x-manifest-root="$GITHUB_WORKSPACE" \
             --x-install-root="$GITHUB_WORKSPACE/buildsystems/xcode/vcpkg/${{ matrix.vcpkg_dir }}"
+
+      - name: Save iOS vcpkg binary dependency archives
+        if: steps.ios-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-binary-cache/ios
+          key: kotonoha-deps-v2-ios-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
 
       - name: Build SDL3 and SDL3_ttf iOS frameworks (${{ matrix.sdk }})
         shell: bash
@@ -122,11 +131,11 @@ jobs:
             -target SchoolDays-iOS \
             -configuration Release \
             -sdk "${{ matrix.sdk }}" \
-            -destination "${{ matrix.destination }}" \
-            -derivedDataPath "$derived" \
+            SYMROOT="$derived/Build/Products" \
+            OBJROOT="$derived/Build/Intermediates" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             KOTONOHA_SCHOOL_DAYS_IOS_BUNDLE_ID="$SD_BUNDLE_ID" \
-            KOTONOHA_SCHOOL_DAYS_EXTRA_DEFS="${extra_defs}" \
+            KOTONOHA_EXTRA_DEFS="${extra_defs}" \
             KOTONOHA_SCHOOL_DAYS_EXTRA_SWIFT_FLAGS="${extra_swift}" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
