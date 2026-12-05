@@ -132,7 +132,7 @@ struct LauncherBgmPlayer {
       return true;
     stopAndRelease();
     try {
-      SchoolDays::Assets assets(std::filesystem::path(root));
+      SchoolDays::Assets assets{std::filesystem::path(root)};
       Kotonoha::SchoolDaysEndBackgroundResolver::Profile profile;
       std::string error;
       if (!Kotonoha::SchoolDaysTitleProfile::Load(
