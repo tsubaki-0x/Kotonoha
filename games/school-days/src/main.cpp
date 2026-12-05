@@ -368,8 +368,18 @@ struct App {
       bool transReady = true;
       std::string transReason;
       if (!gpkLocale.empty()) {
+        std::error_code dirEc;
+        const bool useGameRoot =
+            documentPacks != nullptr
+#if KOTONOHA_SCHOOL_DAYS_IOS
+            || (!directory.empty() &&
+                std::filesystem::is_directory(
+                    std::filesystem::path(directory) / "translations", dirEc) &&
+                !dirEc)
+#endif
+            ;
         const std::string gpkProfileSettings =
-            documentPacks
+            useGameRoot
                 ? (std::filesystem::path(directory) / "settings.json").string()
                 : options.settingsPath;
         const auto lxhGpkPath = Kotonoha::SchoolDaysGpkLanguageProfile::LxhPath(
@@ -398,13 +408,23 @@ struct App {
       lxhStatusNote = resolved.statusReason;
     }
 #endif
+    std::error_code gpkRootEc;
+    const bool useGameRootForTranslations =
+        documentPacks != nullptr
+#if KOTONOHA_SCHOOL_DAYS_IOS
+        || (!directory.empty() &&
+            std::filesystem::is_directory(
+                std::filesystem::path(directory) / "translations", gpkRootEc) &&
+            !gpkRootEc)
+#endif
+        ;
     if (!gpkLocale.empty()) {
       if (!options.translationPath.empty())
         throw std::runtime_error(
             "Native Script.GPK locale conflicts with stored JSON settings. "
             "Re-select the language in the launcher.");
       const std::string gpkProfileSettings =
-          documentPacks
+          useGameRootForTranslations
               ? (std::filesystem::path(directory) / "settings.json").string()
               : options.settingsPath;
       const auto script = Kotonoha::SchoolDaysGpkLanguageProfile::ScriptPath(
@@ -444,7 +464,7 @@ struct App {
     DevStartupLog("assets-ready");
     application = std::make_unique<Application>(
         std::move(assets), route, options, documents, lxhJsonOverride,
-        gpkLocale, documentPacks ? directory : std::string{});
+        gpkLocale, useGameRootForTranslations ? directory : std::string{});
     SchoolDays::ApplyWindowIcon(&application->engine.GetWindow());
     if (!resolvedShaderPaths.empty() &&
         application->engine.GetSettings().upscaling.shaderFiles != resolvedShaderPaths) {

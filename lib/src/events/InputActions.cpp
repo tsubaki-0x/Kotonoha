@@ -76,7 +76,8 @@ bool TouchPointer::translate(EventRef event, WindowRef window,
   }
   return true;
 }
-#if defined(__ANDROID__) || defined(ANDROID)
+#if defined(__ANDROID__) || defined(ANDROID) ||                                \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
 void MobileTouchAdapter::reset() {
   primary_.reset();
   fingers_.clear();
