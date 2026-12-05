@@ -3,7 +3,19 @@
 SWIFT_VERSION = 5.0
 SWIFT_OBJC_BRIDGING_HEADER = $(KOTONOHA_ROOT)/games/school-days/ios/SchoolDaysIOSBridge.h
 CLANG_ENABLE_MODULES = YES
-OTHER_LDFLAGS = $(inherited) -framework AVFoundation -framework UniformTypeIdentifiers -framework SwiftUI
+// Optional official Discord Social SDK for iOS (local/private build only).
+// When building locally with the official discord_partner_sdk.xcframework,
+// pass KOTONOHA_IOS_DISCORD_SDK_DIR, KOTONOHA_IOS_DISCORD_DEFS="KOTONOHA_IOS_DISCORD_RPC=1",
+// KOTONOHA_IOS_DISCORD_CFLAGS="-I<sdk>/include",
+// KOTONOHA_IOS_DISCORD_LDFLAGS="-F<sdk-slice> -framework discord_partner_sdk",
+// and IPHONEOS_DEPLOYMENT_TARGET=15.1.
+KOTONOHA_IOS_DISCORD_SDK_DIR =
+KOTONOHA_IOS_DISCORD_DEFS =
+KOTONOHA_IOS_DISCORD_CFLAGS =
+KOTONOHA_IOS_DISCORD_LDFLAGS =
+OTHER_CPLUSPLUSFLAGS = $(inherited) -isystem "$(KOTONOHA_VCPKG_INCLUDE)" $(KOTONOHA_IOS_DISCORD_CFLAGS)
+GCC_PREPROCESSOR_DEFINITIONS = $(inherited) $(KOTONOHA_METALFX_DEF) KOTONOHA_ENABLE_UPSCALER=1 $(KOTONOHA_MCP_DEF) $(KOTONOHA_EXTRA_DEFS) $(KOTONOHA_IOS_DISCORD_DEFS)
+OTHER_LDFLAGS = $(inherited) -framework AVFoundation -framework UniformTypeIdentifiers -framework SwiftUI -framework Security $(KOTONOHA_IOS_DISCORD_LDFLAGS)
 // Support DEV vs DIST overrides from xcodebuild command-line flags without
 // duplicating targets. DEV defaults to me.hirameki.kotonoha.schooldays.
 KOTONOHA_SCHOOL_DAYS_IOS_BUNDLE_ID = me.hirameki.kotonoha.schooldays

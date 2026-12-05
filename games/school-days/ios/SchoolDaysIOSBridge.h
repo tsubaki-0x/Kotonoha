@@ -23,6 +23,9 @@ typedef struct SchoolDaysIOSLaunchRequest {
 typedef void (*SchoolDaysIOSLaunchCallback)(
     const SchoolDaysIOSLaunchRequest *request, void *userData);
 typedef void (*SchoolDaysIOSQuitCallback)(void *userData);
+typedef void (*SchoolDaysIOSDiscordAuthCallback)(int linked,
+                                                 const char *message,
+                                                 void *userData);
 
 void SchoolDaysIOSPresentLauncher(SchoolDaysIOSLaunchCallback onLaunch,
                                   SchoolDaysIOSQuitCallback onQuit,
@@ -31,6 +34,18 @@ void SchoolDaysIOSDismissLauncher(void);
 void SchoolDaysIOSSetGameplayOrientation(int landscape);
 void SchoolDaysIOSPresentError(const char *title, const char *message);
 void SchoolDaysIOSUpdateLauncherBgm(const char *rootDirectory, int enabled);
+
+// Optional Discord Social SDK for iOS bridge (Keychain OAuth2 + PKCE).
+int SchoolDaysIOSDiscordSdkCompiled(void);
+int SchoolDaysIOSDiscordIsLinked(void);
+void SchoolDaysIOSDiscordLinkAccount(SchoolDaysIOSDiscordAuthCallback onComplete,
+                                     void *userData);
+void SchoolDaysIOSDiscordUnlinkAccount(void);
+int SchoolDaysIOSDiscordTestKeychain(void);
+
+// Synthetic Simulator self-test hooks (compiled only in non-DIST builds).
+int SchoolDaysIOSRunNativeSelfTest(void);
+int SchoolDaysIOSRunAllSelfTests(void);
 
 #ifdef __cplusplus
 }

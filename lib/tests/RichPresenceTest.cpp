@@ -314,6 +314,183 @@ void testLinuxUnixSocketIpc() {
     ::unsetenv("XDG_RUNTIME_DIR");
   std::filesystem::remove_all(tempDir, ec);
 }
+
+void testLinuxRichPresenceLifecycle() {
+  // End-to-end test coupling the real RichPresence worker thread to the real
+  // Linux DiscordUnixSocket transport across startup-absent -> connect ->
+  // publish -> abrupt peer drop -> auto-reconnect -> republish -> exit clear.
+  const auto tempDir =
+      std::filesystem::temp_directory_path() /
+      ("kotonoha-discord-lifecycle-" + std::to_string(::getpid()));
+  std::error_code ec;
+  std::filesystem::remove_all(tempDir, ec);
+  std::filesystem::create_directories(tempDir);
+
+  const char *prevXdg = std::getenv("XDG_RUNTIME_DIR");
+  const std::string savedXdg = prevXdg ? prevXdg : "";
+  ::setenv("XDG_RUNTIME_DIR", tempDir.c_str(), 1);
+
+  std::mutex mu;
+  std::condition_variable cv;
+  std::vector<std::string> handshakes;
+  std::vector<std::string> publishedBodies;
+  std::string clearBody;
+  bool allowDropFirst = false;
+  bool firstDropped = false;
+  bool secondPublished = false;
+
+  const auto readFrame = [](int fd, std::uint32_t &op, std::string &body) {
+    std::uint32_t hdr[2]{};
+    if (::recv(fd, hdr, sizeof(hdr), MSG_WAITALL) != sizeof(hdr))
+      return false;
+    op = hdr[0];
+    body.assign(hdr[1], '\0');
+    if (hdr[1] &&
+        ::recv(fd, body.data(), hdr[1], MSG_WAITALL) !=
+            static_cast<ssize_t>(hdr[1]))
+      return false;
+    return true;
+  };
+  const auto writeFrame = [](int fd, std::uint32_t op, const std::string &body) {
+    std::uint32_t hdr[2]{op, static_cast<std::uint32_t>(body.size())};
+    (void)::send(fd, hdr, sizeof(hdr), MSG_NOSIGNAL);
+    if (!body.empty())
+      (void)::send(fd, body.data(), body.size(), MSG_NOSIGNAL);
+  };
+
+  int serverFd = -1;
+  std::thread server;
+  const std::string socketPath = (tempDir / "discord-ipc-0").string();
+
+  {
+    RichPresence::Timing fast{80ms, 20ms, 40ms, 10ms};
+    RichPresence session(
+        discordDesktop("1575710571171684434", "school_days_logo"), 1700001234,
+        fast);
+    session.setDetails("Main Menu");
+    // Let the worker attempt connecting while Discord Desktop is absent.
+    std::this_thread::sleep_for(60ms);
+
+    // Now start the mock Discord Unix socket server.
+    serverFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(serverFd >= 0);
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    assert(socketPath.size() < sizeof(addr.sun_path));
+    std::memcpy(addr.sun_path, socketPath.c_str(), socketPath.size() + 1);
+    assert(::bind(serverFd, reinterpret_cast<struct sockaddr *>(&addr),
+                  sizeof(addr)) == 0);
+    assert(::listen(serverFd, 4) == 0);
+
+    server = std::thread([&] {
+      // Session 1: accept, handshake, receive initial publish, then drop peer.
+      const int c1 = ::accept(serverFd, nullptr, nullptr);
+      if (c1 < 0)
+        return;
+      std::uint32_t op = 0;
+      std::string body;
+      if (readFrame(c1, op, body) && op == 0) {
+        {
+          std::lock_guard<std::mutex> lock(mu);
+          handshakes.push_back(body);
+        }
+        writeFrame(c1, 1, "{\"evt\":\"READY\",\"data\":{}}");
+      }
+      if (readFrame(c1, op, body) && op == 1) {
+        writeFrame(c1, 1, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"1\"}");
+        {
+          std::lock_guard<std::mutex> lock(mu);
+          publishedBodies.push_back(body);
+        }
+        cv.notify_all();
+      }
+      {
+        std::unique_lock<std::mutex> lock(mu);
+        cv.wait_for(lock, 3s, [&] { return allowDropFirst; });
+      }
+      ::close(c1);
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        firstDropped = true;
+      }
+      cv.notify_all();
+
+      // Session 2: accept automatic reconnect, receive republished latest state,
+      // then receive activity:null clear frame on RichPresence destruction.
+      const int c2 = ::accept(serverFd, nullptr, nullptr);
+      if (c2 < 0)
+        return;
+      if (readFrame(c2, op, body) && op == 0) {
+        {
+          std::lock_guard<std::mutex> lock(mu);
+          handshakes.push_back(body);
+        }
+        writeFrame(c2, 1, "{\"evt\":\"READY\",\"data\":{}}");
+      }
+      while (readFrame(c2, op, body)) {
+        if (op == 1 && body.find("\"activity\":null") != std::string::npos) {
+          std::lock_guard<std::mutex> lock(mu);
+          clearBody = body;
+          cv.notify_all();
+          break;
+        }
+        if (op == 1) {
+          writeFrame(c2, 1, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"2\"}");
+          std::lock_guard<std::mutex> lock(mu);
+          publishedBodies.push_back(body);
+          if (body.find("\"details\":\"Episode 02\"") != std::string::npos)
+            secondPublished = true;
+          cv.notify_all();
+        }
+      }
+      ::close(c2);
+    });
+
+    {
+      std::unique_lock<std::mutex> lock(mu);
+      assert(cv.wait_for(lock, 3s, [&] { return !publishedBodies.empty(); }));
+      assert(publishedBodies[0].find("\"details\":\"Main Menu\"") !=
+             std::string::npos);
+      allowDropFirst = true;
+    }
+    cv.notify_all();
+
+    {
+      std::unique_lock<std::mutex> lock(mu);
+      assert(cv.wait_for(lock, 3s, [&] { return firstDropped; }));
+    }
+
+    // Coalesce two rapid updates across reconnect -> latest ("Episode 02") wins.
+    session.setDetails("Episode 01");
+    session.setDetails("Episode 02");
+    {
+      std::unique_lock<std::mutex> lock(mu);
+      assert(cv.wait_for(lock, 5s, [&] { return secondPublished; }));
+    }
+  } // ~RichPresence() must send activity:null clear frame and join cleanly.
+
+  if (server.joinable())
+    server.join();
+  if (serverFd >= 0)
+    ::close(serverFd);
+
+  assert(handshakes.size() == 2);
+  for (const auto &hs : handshakes)
+    assert(hs.find("\"client_id\":\"1575710571171684434\"") != std::string::npos);
+  assert(publishedBodies.back().find("\"details\":\"Episode 02\"") !=
+         std::string::npos);
+  assert(publishedBodies.back().find("\"large_image\":\"school_days_logo\"") !=
+         std::string::npos);
+  assert(publishedBodies.back().find("\"start\":1700001234") !=
+         std::string::npos);
+  assert(clearBody.find("\"activity\":null") != std::string::npos);
+
+  if (prevXdg)
+    ::setenv("XDG_RUNTIME_DIR", savedXdg.c_str(), 1);
+  else
+    ::unsetenv("XDG_RUNTIME_DIR");
+  std::filesystem::remove_all(tempDir, ec);
+}
 #endif
 } // namespace
 
@@ -322,5 +499,6 @@ int main() {
   testShutdown();
 #if defined(__linux__) && !defined(__ANDROID__)
   testLinuxUnixSocketIpc();
+  testLinuxRichPresenceLifecycle();
 #endif
 }

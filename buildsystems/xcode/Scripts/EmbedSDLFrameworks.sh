@@ -195,6 +195,29 @@ if [[ "${PLATFORM_NAME:-}" == iphoneos || "${PLATFORM_NAME:-}" == iphonesimulato
       rm -rf "${prov_dest}/Packs" "${prov_dest}/packs"
       note "Staged private School Days DIST provisioning resources"
     fi
+    # Optional official Discord Social SDK for iOS (private local build only).
+    if [[ -n "${KOTONOHA_IOS_DISCORD_SDK_DIR:-}" ]]; then
+      [[ -d "${KOTONOHA_IOS_DISCORD_SDK_DIR}" ]] || \
+        fatal "Discord Social SDK directory not found: ${KOTONOHA_IOS_DISCORD_SDK_DIR}"
+      if [[ "${PLATFORM_NAME:-}" == "iphonesimulator" ]]; then
+        discord_slice_pattern="*simulator*"
+      else
+        discord_slice_pattern="ios-arm64"
+      fi
+      discord_fw="$(find "${KOTONOHA_IOS_DISCORD_SDK_DIR}" -type d -name 'discord_partner_sdk.framework' -path "*/${discord_slice_pattern}/*" 2>/dev/null | head -n 1 || true)"
+      if [[ -z "${discord_fw}" ]]; then
+        discord_fw="$(find "${KOTONOHA_IOS_DISCORD_SDK_DIR}" -type d -name 'discord_partner_sdk.framework' 2>/dev/null | head -n 1 || true)"
+      fi
+      [[ -n "${discord_fw}" && -d "${discord_fw}" ]] || \
+        fatal "discord_partner_sdk.framework slice not found under ${KOTONOHA_IOS_DISCORD_SDK_DIR}"
+      install_framework discord_partner_sdk "${discord_fw}"
+      discord_notice="$(find "${KOTONOHA_IOS_DISCORD_SDK_DIR}" -type f \( -iname 'License-Notices.txt' -o -iname 'LICENSE*' \) 2>/dev/null | head -n 1 || true)"
+      if [[ -n "${discord_notice}" && -f "${discord_notice}" ]]; then
+        mkdir -p "${resources_destination}/licenses/discord"
+        cp -f "${discord_notice}" "${resources_destination}/licenses/discord/License-Notices.txt"
+        note "Copied Discord Social SDK license notices"
+      fi
+    fi
     note "Installed School Days iOS AppIcon sizes from ${sd_icon_src} (preserving SPLASH.PNG)"
   else
     brand="${TARGET_BUILD_DIR}/KotonohaBrand"

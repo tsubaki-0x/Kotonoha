@@ -38,6 +38,7 @@ final class SchoolDaysIOSConfigStore {
         var swapControllerAB: Bool = false
         var enableForcedSubtitles: Bool = true
         var enableLxh: Bool? = nil
+        var discordPresence: Bool = false
 
         var launcherMusic: Bool = true
 
@@ -67,6 +68,7 @@ final class SchoolDaysIOSConfigStore {
     var settingsURL: URL { documentsRoot.appendingPathComponent("settings.json") }
     var configDatURL: URL { saveRoot.appendingPathComponent("Config.DAT") }
     var kotonohaIniURL: URL { saveRoot.appendingPathComponent("Kotonoha.ini") }
+    var discordPresenceURL: URL { documentsRoot.appendingPathComponent("discord-presence.txt") }
 
     static func retailLinearGain(_ level: Int) -> Double {
         let clamped = max(0, min(10, level))
@@ -85,6 +87,7 @@ final class SchoolDaysIOSConfigStore {
         loadSettingsJson(&s)
         loadConfigDat(&s)
         loadKotonohaIni(&s)
+        loadDiscordPresence(&s)
         return s
     }
 
@@ -96,6 +99,25 @@ final class SchoolDaysIOSConfigStore {
             try saveConfigDat(next)
         }
         try saveKotonohaIni(next)
+        if next.discordPresence != previous.discordPresence ||
+           FileManager.default.fileExists(atPath: discordPresenceURL.path) {
+            try saveDiscordPresence(next.discordPresence)
+        }
+    }
+
+    private func loadDiscordPresence(_ s: inout Snapshot) {
+        guard let data = try? Data(contentsOf: discordPresenceURL),
+              data.count == 3,
+              let text = String(data: data, encoding: .utf8) else {
+            s.discordPresence = false
+            return
+        }
+        s.discordPresence = (text == "on\n")
+    }
+
+    private func saveDiscordPresence(_ enabled: Bool) throws {
+        let payload = enabled ? "on\n" : "off\n"
+        try writeAtomic(discordPresenceURL, data: Data(payload.utf8))
     }
 
     private func loadSettingsJson(_ s: inout Snapshot) {

@@ -37,7 +37,10 @@ enum SchoolDaysIOSProvisioning {
     /// DIST files (game-assets/ and translations/) via temporary writes.
     static func installMissingIfEnabled() throws {
         guard enabled, let sourceRoot = bundledProvisioningURL else { return }
-        let destRoot = defaultRootURL
+        try copyMissingTree(from: sourceRoot, to: defaultRootURL)
+    }
+
+    static func copyMissingTree(from sourceRoot: URL, to destRoot: URL) throws {
         try FileManager.default.createDirectory(at: destRoot, withIntermediateDirectories: true)
         try copyMissingRecursive(from: sourceRoot, to: destRoot, canonicalRoot: destRoot.standardizedFileURL)
     }

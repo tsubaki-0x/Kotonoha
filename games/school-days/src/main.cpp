@@ -578,7 +578,17 @@ SDL_AppResult KotonohaPortCallbacks::init(void **appstate, int argc,
                      "Use native translated Script/LxH GPK locale",
                      app->cliGpkLocale);
 #endif
+#if KOTONOHA_SCHOOL_DAYS_IOS && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+    bool iosSelfTest = false;
+    arguments.flag("--ios-selftest",
+                   "Run synthetic iOS Simulator verification suite and exit",
+                   iosSelfTest);
+#endif
     arguments.parse(argc, argv);
+#if KOTONOHA_SCHOOL_DAYS_IOS && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+    if (iosSelfTest)
+      return SchoolDaysIOSRunAllSelfTests() ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+#endif
     if (cliEnableLxh && cliDisableLxh)
       throw std::runtime_error("Cannot specify both --lxh and --no-lxh");
     if (cliEnableLxh)
