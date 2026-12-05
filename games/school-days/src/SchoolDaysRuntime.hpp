@@ -484,7 +484,7 @@ public:
 #else
   static constexpr bool GenericDialogueHistoryCompiled = true;
 #endif
-#if (defined(__ANDROID__) || defined(ANDROID)) && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+#if KOTONOHA_SCHOOL_DAYS_MOBILE && !defined(KOTONOHA_DISTRIBUTION_BUILD)
   static constexpr bool AndroidExtraMenuButtonCompiled = true;
 #else
   static constexpr bool AndroidExtraMenuButtonCompiled = false;

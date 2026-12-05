@@ -166,6 +166,80 @@ jobs:
             grep -q 'MetalFX.framework' "$RUNNER_TEMP/ios-engine-libs.txt"
           fi
 
+      - name: Run iOS Simulator runtime smoke tests (public/synthetic only)
+        if: matrix.sdk == 'iphonesimulator'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DerivedData-SchoolDays-iOS/Build/Products/Release-iphonesimulator/SchoolDays.app"
+          udid=$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j'], text=True))
+          chosen = None
+          for runtime, devices in sorted(data.get('devices', {}).items(), reverse=True):
+              if 'iOS' not in runtime:
+                  continue
+              for dev in devices:
+                  if dev.get('isAvailable') and 'iPhone' in dev.get('name', ''):
+                      chosen = dev['udid']
+                      print(chosen)
+                      raise SystemExit(0)
+          raise SystemExit('No available iPhone Simulator device found')
+          PY
+          )
+          echo "Booting iOS Simulator UDID=$udid"
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          trap 'xcrun simctl terminate "$udid" "$SD_BUNDLE_ID" >/dev/null 2>&1 || true; xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true' EXIT
+
+          xcrun simctl install "$udid" "$app"
+          container=$(xcrun simctl get_app_container "$udid" "$SD_BUNDLE_ID" data)
+          echo "Installed $SD_BUNDLE_ID (data container present)"
+
+          # 1. Seed a synthetic Documents/settings.json and verify --help CLI execution on real arm64 Simulator.
+          mkdir -p "$container/Documents"
+          cat > "$container/Documents/settings.json" <<'JSON'
+          {"version": 1, "renderer": "metal", "vsync": true, "renderScale": 0.75}
+          JSON
+          help_out="$RUNNER_TEMP/ios-sim-help.txt"
+          xcrun simctl launch --console "$udid" "$SD_BUNDLE_ID" --help > "$help_out" 2>&1 || true
+          cat "$help_out"
+          if [ "$SD_VARIANT" = "DIST" ]; then
+            if grep -E -- '--mcp|--debug|--ktrf|--node|--dump-ktrf|--dub' "$help_out"; then
+              echo "Unexpected DEV CLI option exposed in iOS DIST Simulator binary" >&2
+              exit 1
+            fi
+          fi
+
+          # 2. Launch the real SwiftUI portrait launcher and verify stability (no crash) + portrait screenshot.
+          before_crashes=$(ls -1 ~/Library/Logs/DiagnosticReports/*SchoolDays* 2>/dev/null | wc -l || true)
+          launch_info=$(xcrun simctl launch "$udid" "$SD_BUNDLE_ID")
+          echo "Launched: $launch_info"
+          pid=$(echo "$launch_info" | awk '{print $NF}')
+          sleep 6
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "SchoolDays iOS Simulator process $pid exited unexpectedly during launcher smoke" >&2
+            ls -la ~/Library/Logs/DiagnosticReports/ || true
+            exit 1
+          fi
+          shot="$RUNNER_TEMP/ios-sim-launcher.png"
+          xcrun simctl io "$udid" screenshot "$shot"
+          python3 - "$shot" <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], 'rb').read()
+          assert data[:8] == b'\x89PNG\r\n\x1a\n', 'Not a PNG screenshot'
+          w, h = struct.unpack('>II', data[16:24])
+          print(f'iOS Simulator launcher screenshot OK: {w}x{h} ({len(data)} bytes)')
+          assert h > w > 0, f'Expected portrait launcher screenshot, got {w}x{h}'
+          PY
+          after_crashes=$(ls -1 ~/Library/Logs/DiagnosticReports/*SchoolDays* 2>/dev/null | wc -l || true)
+          if [ "$after_crashes" -gt "$before_crashes" ]; then
+            echo "Crash report generated during iOS Simulator smoke test" >&2
+            exit 1
+          fi
+          xcrun simctl terminate "$udid" "$SD_BUNDLE_ID" || true
+          echo "iOS Simulator runtime smoke tests passed ($SD_VARIANT)"
+
       - name: Package clean iOS artifact (${{ matrix.sdk_label }})
         shell: bash
         run: |

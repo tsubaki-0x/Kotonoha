@@ -158,81 +158,161 @@ void testLinuxUnixSocketIpc() {
       ("kotonoha-discord-ipc-" + std::to_string(::getpid()));
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
-  std::filesystem::create_directories(tempDir);
-  const std::string socketPath = (tempDir / "discord-ipc-0").string();
 
-  const int serverFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-  assert(serverFd >= 0);
-  struct sockaddr_un addr{};
-  addr.sun_family = AF_UNIX;
-  assert(socketPath.size() < sizeof(addr.sun_path));
-  std::memcpy(addr.sun_path, socketPath.c_str(), socketPath.size() + 1);
-  assert(::bind(serverFd, reinterpret_cast<struct sockaddr *>(&addr),
-                sizeof(addr)) == 0);
-  assert(::listen(serverFd, 2) == 0);
+  const auto runSocketRoundTrip = [&](const std::filesystem::path &sockDir,
+                                      int slot, bool sendPing,
+                                      bool createStaleSlot0) {
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(sockDir);
+    if (createStaleSlot0 && slot > 0) {
+      // Create an unbound stale socket file on slot 0 to verify skip-to-next.
+      const int staleFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+      assert(staleFd >= 0);
+      struct sockaddr_un staleAddr{};
+      staleAddr.sun_family = AF_UNIX;
+      const std::string stalePath = (sockDir / "discord-ipc-0").string();
+      assert(stalePath.size() < sizeof(staleAddr.sun_path));
+      std::memcpy(staleAddr.sun_path, stalePath.c_str(), stalePath.size() + 1);
+      assert(::bind(staleFd, reinterpret_cast<struct sockaddr *>(&staleAddr),
+                    sizeof(staleAddr)) == 0);
+      ::close(staleFd);
+    }
 
-  std::string handshakeBody, publishBody, clearBody;
-  std::thread server([&] {
-    const int clientFd = ::accept(serverFd, nullptr, nullptr);
-    if (clientFd < 0)
-      return;
-    const auto readFrame = [clientFd](std::uint32_t &op, std::string &body) {
-      std::uint32_t hdr[2]{};
-      if (::recv(clientFd, hdr, sizeof(hdr), MSG_WAITALL) != sizeof(hdr))
-        return false;
-      op = hdr[0];
-      body.assign(hdr[1], '\0');
-      if (hdr[1] &&
-          ::recv(clientFd, body.data(), hdr[1], MSG_WAITALL) !=
-              static_cast<ssize_t>(hdr[1]))
-        return false;
-      return true;
-    };
-    const auto writeFrame = [clientFd](std::uint32_t op,
-                                       const std::string &body) {
-      std::uint32_t hdr[2]{op, static_cast<std::uint32_t>(body.size())};
-      (void)::send(clientFd, hdr, sizeof(hdr), MSG_NOSIGNAL);
-      if (!body.empty())
-        (void)::send(clientFd, body.data(), body.size(), MSG_NOSIGNAL);
-    };
-    std::uint32_t op = 0;
-    if (readFrame(op, handshakeBody) && op == 0) {
-      writeFrame(1, "{\"evt\":\"READY\",\"data\":{}}");
+    const std::string socketPath =
+        (sockDir / ("discord-ipc-" + std::to_string(slot))).string();
+    const int serverFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(serverFd >= 0);
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    assert(socketPath.size() < sizeof(addr.sun_path));
+    std::memcpy(addr.sun_path, socketPath.c_str(), socketPath.size() + 1);
+    assert(::bind(serverFd, reinterpret_cast<struct sockaddr *>(&addr),
+                  sizeof(addr)) == 0);
+    assert(::listen(serverFd, 4) == 0);
+
+    std::string handshakeBody, publishBody, pongBody, clearBody;
+    std::thread server([&] {
+      const int clientFd = ::accept(serverFd, nullptr, nullptr);
+      if (clientFd < 0)
+        return;
+      const auto readFrame = [clientFd](std::uint32_t &op, std::string &body) {
+        std::uint32_t hdr[2]{};
+        if (::recv(clientFd, hdr, sizeof(hdr), MSG_WAITALL) != sizeof(hdr))
+          return false;
+        op = hdr[0];
+        body.assign(hdr[1], '\0');
+        if (hdr[1] &&
+            ::recv(clientFd, body.data(), hdr[1], MSG_WAITALL) !=
+                static_cast<ssize_t>(hdr[1]))
+          return false;
+        return true;
+      };
+      const auto writeFrame = [clientFd](std::uint32_t op,
+                                         const std::string &body) {
+        std::uint32_t hdr[2]{op, static_cast<std::uint32_t>(body.size())};
+        (void)::send(clientFd, hdr, sizeof(hdr), MSG_NOSIGNAL);
+        if (!body.empty())
+          (void)::send(clientFd, body.data(), body.size(), MSG_NOSIGNAL);
+      };
+      std::uint32_t op = 0;
+      if (readFrame(op, handshakeBody) && op == 0) {
+        writeFrame(1, "{\"evt\":\"READY\",\"data\":{}}");
+      }
+      if (sendPing) {
+        writeFrame(3, "{\"ping\":1}");
+        if (readFrame(op, pongBody))
+          assert(op == 4);
+      }
+      if (readFrame(op, publishBody) && op == 1) {
+        writeFrame(1, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"1\"}");
+      }
+      (void)readFrame(op, clearBody);
+      ::close(clientFd);
+    });
+
+    {
+      auto transport = discordDesktop("1575710571171684434", "school_days_logo");
+      assert(transport);
+      assert(transport->connect());
+      assert(transport->healthy());
+      assert(transport->publish("Episode 01", 1700000000));
+      transport->clear();
+      transport->close();
     }
-    if (readFrame(op, publishBody) && op == 1) {
-      writeFrame(1, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"1\"}");
-    }
-    (void)readFrame(op, clearBody);
-    ::close(clientFd);
-  });
+
+    server.join();
+    ::close(serverFd);
+
+    assert(handshakeBody.find("\"client_id\":\"1575710571171684434\"") !=
+           std::string::npos);
+    if (sendPing)
+      assert(pongBody == "{\"ping\":1}");
+    assert(publishBody.find("\"details\":\"Episode 01\"") != std::string::npos);
+    assert(publishBody.find("\"large_image\":\"school_days_logo\"") !=
+           std::string::npos);
+    assert(clearBody.find("\"activity\":null") != std::string::npos);
+  };
 
   const char *prevXdg = std::getenv("XDG_RUNTIME_DIR");
   const std::string savedXdg = prevXdg ? prevXdg : "";
   ::setenv("XDG_RUNTIME_DIR", tempDir.c_str(), 1);
+
+  // 1. Standard native socket + PING/PONG + clear on close.
+  runSocketRoundTrip(tempDir, 0, true, false);
+  // 2. Flatpak official Discord socket path.
+  runSocketRoundTrip(tempDir / "app" / "com.discordapp.Discord", 0, false, false);
+  // 3. Snap official Discord socket path + skip stale slot 0 to slot 1.
+  runSocketRoundTrip(tempDir / "snap.discord", 1, false, true);
+
+  // 4. Discord absent: connect() returns false cleanly; SIGPIPE-safe after drop.
+  std::filesystem::remove_all(tempDir, ec);
+  std::filesystem::create_directories(tempDir);
   {
-    auto transport = discordDesktop("1234567890", "school_days_logo");
-    assert(transport);
-    assert(transport->connect());
-    assert(transport->healthy());
-    assert(transport->publish("Playing School Days HQ", 1700000000));
-    transport->clear();
-    transport->close();
+    auto absent = discordDesktop("1575710571171684434", {});
+    assert(!absent->connect());
   }
+
+  // 5. Mid-session peer disconnect must not raise SIGPIPE and must report unhealthy.
+  {
+    const std::string socketPath = (tempDir / "discord-ipc-0").string();
+    const int serverFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(serverFd >= 0);
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, socketPath.c_str(), socketPath.size() + 1);
+    assert(::bind(serverFd, reinterpret_cast<struct sockaddr *>(&addr),
+                  sizeof(addr)) == 0);
+    assert(::listen(serverFd, 2) == 0);
+    std::thread server([&] {
+      const int clientFd = ::accept(serverFd, nullptr, nullptr);
+      if (clientFd < 0)
+        return;
+      std::uint32_t hdr[2]{};
+      if (::recv(clientFd, hdr, sizeof(hdr), MSG_WAITALL) == sizeof(hdr)) {
+        std::string body(hdr[1], '\0');
+        if (hdr[1])
+          (void)::recv(clientFd, body.data(), hdr[1], MSG_WAITALL);
+        const std::string ready = "{\"evt\":\"READY\",\"data\":{}}";
+        std::uint32_t rhdr[2]{1, static_cast<std::uint32_t>(ready.size())};
+        (void)::send(clientFd, rhdr, sizeof(rhdr), MSG_NOSIGNAL);
+        (void)::send(clientFd, ready.data(), ready.size(), MSG_NOSIGNAL);
+      }
+      // Drop connection abruptly while client is still alive.
+      ::close(clientFd);
+    });
+    auto transport = discordDesktop("1575710571171684434", {});
+    assert(transport->connect());
+    server.join();
+    assert(!transport->healthy() || !transport->publish("Main Menu", 1700000001));
+    transport->close();
+    ::close(serverFd);
+  }
+
   if (prevXdg)
     ::setenv("XDG_RUNTIME_DIR", savedXdg.c_str(), 1);
   else
     ::unsetenv("XDG_RUNTIME_DIR");
-
-  server.join();
-  ::close(serverFd);
   std::filesystem::remove_all(tempDir, ec);
-
-  assert(handshakeBody.find("\"client_id\":\"1234567890\"") != std::string::npos);
-  assert(publishBody.find("\"details\":\"Playing School Days HQ\"") !=
-         std::string::npos);
-  assert(publishBody.find("\"large_image\":\"school_days_logo\"") !=
-         std::string::npos);
-  assert(clearBody.find("\"activity\":null") != std::string::npos);
 }
 #endif
 } // namespace

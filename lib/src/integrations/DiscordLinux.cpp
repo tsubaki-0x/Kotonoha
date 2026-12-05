@@ -56,7 +56,20 @@ std::vector<std::string> candidateSocketDirectories() {
     const std::string base(xdg);
     addUnique(base);
     addUnique(base + "/app/com.discordapp.Discord");
+    addUnique(base + "/app/com.discordapp.DiscordCanary");
+    addUnique(base + "/app/com.discordapp.DiscordPTB");
     addUnique(base + "/snap.discord");
+    addUnique(base + "/snap.discord-canary");
+    addUnique(base + "/snap.discord-ptb");
+  } else {
+    const std::string runUser = "/run/user/" + std::to_string(::getuid());
+    addUnique(runUser);
+    addUnique(runUser + "/app/com.discordapp.Discord");
+    addUnique(runUser + "/app/com.discordapp.DiscordCanary");
+    addUnique(runUser + "/app/com.discordapp.DiscordPTB");
+    addUnique(runUser + "/snap.discord");
+    addUnique(runUser + "/snap.discord-canary");
+    addUnique(runUser + "/snap.discord-ptb");
   }
   for (const char *var : {"TMPDIR", "TMP", "TEMP"}) {
     if (const char *val = std::getenv(var); val && *val)

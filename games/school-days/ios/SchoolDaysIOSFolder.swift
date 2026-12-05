@@ -117,9 +117,20 @@ struct SchoolDaysIOSFolderReport {
             return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
         }
 
+        func findDir(_ entries: [String: URL], named target: String) -> URL? {
+            if let exact = entries[target], isDirURL(exact) { return exact }
+            let lower = target.lowercased()
+            var match: URL? = nil
+            for (name, url) in entries where name.lowercased() == lower && isDirURL(url) {
+                if match != nil { return nil } // reject ambiguous case collision
+                match = url
+            }
+            return match
+        }
+
         let rootEntries = childMap(rootURL)
-        let packsDir = rootEntries["Packs"]
-        let packsEntries = isDirURL(packsDir) ? childMap(packsDir!) : [:]
+        let packsDir = findDir(rootEntries, named: "Packs")
+        let packsEntries = packsDir != nil ? childMap(packsDir!) : [:]
 
         func indexLower(_ entries: [String: URL]) -> [String: URL] {
             var out: [String: URL] = [:]
@@ -150,8 +161,8 @@ struct SchoolDaysIOSFolderReport {
         }
         let hasLxhPack = archives["lxh.gpk"] != nil
 
-        let gameAssetsDir = rootEntries["game-assets"]
-        let gameAssetsEntries = isDirURL(gameAssetsDir) ? childMap(gameAssetsDir!) : [:]
+        let gameAssetsDir = findDir(rootEntries, named: "game-assets")
+        let gameAssetsEntries = gameAssetsDir != nil ? childMap(gameAssetsDir!) : [:]
         var routeURL = isNonEmptyFile(gameAssetsEntries["school-days-hq.ktnroute"])
             ? gameAssetsEntries["school-days-hq.ktnroute"] : nil
         if routeURL == nil,
@@ -169,25 +180,24 @@ struct SchoolDaysIOSFolderReport {
             stylesURL = bundled
         }
 
-        let forcedSubtitlesURL = isDirURL(gameAssetsEntries["forced_subtitles"])
-            ? gameAssetsEntries["forced_subtitles"]
-            : (isDirURL(rootEntries["forced_subtitles"]) ? rootEntries["forced_subtitles"] : nil)
+        let forcedSubtitlesURL = findDir(gameAssetsEntries, named: "forced_subtitles")
+            ?? findDir(rootEntries, named: "forced_subtitles")
 
-        var overlayURL = isDirURL(rootEntries["overlay"]) ? rootEntries["overlay"] : nil
+        var overlayURL = findDir(rootEntries, named: "overlay")
         if overlayURL == nil,
            let bundledOverlay = Bundle.main.resourceURL?.appendingPathComponent("overlay"),
            isDirURL(bundledOverlay) {
             overlayURL = bundledOverlay
         }
 
-        let translationsDir = rootEntries["translations"]
-        let translationsEntries = isDirURL(translationsDir) ? childMap(translationsDir!) : [:]
+        let translationsDir = findDir(rootEntries, named: "translations")
+        let translationsEntries = translationsDir != nil ? childMap(translationsDir!) : [:]
         var jsons = translationsEntries
-        if let sub = translationsEntries["jsons"], isDirURL(sub) {
+        if let sub = findDir(translationsEntries, named: "jsons") {
             for (k, v) in childMap(sub) { jsons[k] = v }
         }
         var scripts = translationsEntries
-        if let sub = translationsEntries["scripts"], isDirURL(sub) {
+        if let sub = findDir(translationsEntries, named: "scripts") {
             for (k, v) in childMap(sub) { scripts[k] = v }
         }
 
