@@ -30,6 +30,7 @@ void SchoolDaysIOSPresentLauncher(SchoolDaysIOSLaunchCallback onLaunch,
 void SchoolDaysIOSDismissLauncher(void);
 void SchoolDaysIOSSetGameplayOrientation(int landscape);
 void SchoolDaysIOSPresentError(const char *title, const char *message);
+void SchoolDaysIOSUpdateLauncherBgm(const char *rootDirectory, int enabled);
 
 #ifdef __cplusplus
 }

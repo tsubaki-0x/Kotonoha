@@ -113,6 +113,12 @@ final class SchoolDaysIOSLauncherState: ObservableObject {
             folder = nil
         }
         updateStatus()
+        syncLauncherBgm()
+    }
+
+    func syncLauncherBgm() {
+        let rootPath = (folder != nil && folder!.retailPackCount >= 29) ? folder!.rootURL.path : ""
+        SchoolDaysIOSUpdateLauncherBgm(rootPath, savedConfig.launcherMusic ? 1 : 0)
     }
 
     func pickFolder() {
@@ -146,6 +152,7 @@ final class SchoolDaysIOSLauncherState: ObservableObject {
             savedLanguageSelection = draftLanguageSelection
             UserDefaults.standard.set(savedLanguageSelection, forKey: Self.langSelectionKey)
             UserDefaults.standard.set(savedConfig.launcherMusic, forKey: Self.launcherMusicKey)
+            syncLauncherBgm()
             optionsOpen = false
             statusMessage = strings.t("saved_ok")
             statusIsError = false
@@ -171,6 +178,7 @@ final class SchoolDaysIOSLauncherState: ObservableObject {
         savedConfig.launcherMusic.toggle()
         draftConfig.launcherMusic = savedConfig.launcherMusic
         UserDefaults.standard.set(savedConfig.launcherMusic, forKey: Self.launcherMusicKey)
+        syncLauncherBgm()
     }
 
     func wantsLxh(_ cfg: SchoolDaysIOSConfigStore.Snapshot) -> Bool {
@@ -349,7 +357,13 @@ struct SchoolDaysIOSLauncherView: View {
 
     @ViewBuilder
     private var headerArtwork: some View {
-        if let image = state.folder?.bannerImage {
+        let bundledBanner: UIImage? = {
+            if let url = Bundle.main.resourceURL?.appendingPathComponent("assets/SchoolDaysHQ-Launcher.png") {
+                return UIImage(contentsOfFile: url.path)
+            }
+            return nil
+        }()
+        if let image = state.folder?.bannerImage ?? bundledBanner {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
