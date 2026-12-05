@@ -5,9 +5,7 @@
 #include <Kotonoha/core/SDL.hpp>
 #include <Kotonoha/media/MediaDecoder.hpp>
 #include <Kotonoha/routing/SchoolDaysPlatform.hpp>
-#if defined(KOTONOHA_SCHOOL_DAYS_EMBEDDED_ASSETS)
 #include "SchoolDaysEmbeddedAssets.hpp"
-#endif
 
 #include <SDL3/SDL.h>
 
@@ -125,6 +123,13 @@ inline void ApplyWindowIcon(SDL_Window *window) noexcept {
   if (!window)
     return;
   try {
+    for (const char *logical : {"SchoolDays.png", "SchoolDays.ico"}) {
+      const auto raw = ReadEmbeddedAsset(logical);
+      if (auto surface = DecodeIconBytes(raw)) {
+        (void)SDL_SetWindowIcon(window, surface.get());
+        return;
+      }
+    }
     const std::filesystem::path names[] = {
         "SchoolDays.png",
         "SchoolDays.ico",
@@ -138,15 +143,6 @@ inline void ApplyWindowIcon(SDL_Window *window) noexcept {
         }
       }
     }
-#if defined(KOTONOHA_SCHOOL_DAYS_EMBEDDED_ASSETS)
-    for (const char *logical : {"SchoolDays.png", "SchoolDays.ico"}) {
-      const auto raw = ReadEmbeddedAsset(logical);
-      if (auto surface = DecodeIconBytes(raw)) {
-        (void)SDL_SetWindowIcon(window, surface.get());
-        return;
-      }
-    }
-#endif
   } catch (...) {
     // Window icon lookup must never block application startup.
   }

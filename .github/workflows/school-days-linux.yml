@@ -119,7 +119,8 @@ jobs:
             extra_targets="SchoolDaysDistDebugAbsenceTest"
           fi
           cmake --build build-school-days-linux --parallel 3 --target \
-            SchoolDays SchoolDaysPortTest \
+            SchoolDays SchoolDaysPortTest SchoolDaysEmbeddedBinaryTest \
+            SchoolDaysLogoTest \
             KotonohaRichPresenceTest KotonohaCommandLineTests \
             KotonohaUpscalerPolicyTests KotonohaDirectoryTests \
             KotonohaPendingRestartTests \
@@ -165,8 +166,39 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: >-
           ctest --test-dir build-school-days-linux
-          -R '^(Kotonoha[.](RichPresence|CommandLine|UpscalerPolicy|Directories|PendingRestart|PortHelp[.]SchoolDays)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss|OverlaySelection|DistDebugAbsence)|SchoolDays(PortTest|LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
+          -R '^(Kotonoha[.](RichPresence|CommandLine|UpscalerPolicy|Directories|PendingRestart|PortHelp[.]SchoolDays)|SchoolDays[.](GpkLanguageProfile|TranslationLayout|SubtitleStylesAss|OverlaySelection|DistDebugAbsence|EmbeddedBinaryNoop|Logo)|SchoolDays(PortTest|LauncherTest|DisplayPolicyTest|ConfigMenuDisplayTest|RuntimeSmoke))$'
           --output-on-failure --no-tests=error
+
+      - name: Verify ELF self-contained KTNH_ASSETS_V1 embedding (zero exposed assets/)
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/elf-embed-check"
+          rm -rf "$work"
+          mkdir -p "$work/synth-assets" "$work/synth-overlay/System/Option" "$work/run"
+          printf 'KTNH_EMBED_OK\n' > "$work/synth-assets/synthetic-marker.txt"
+          printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' > "$work/synth-assets/SchoolDaysHQ-Launcher.png"
+          printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' > "$work/synth-assets/SchoolDays.png"
+          printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' > "$work/synth-overlay/System/Option/Option_Display.png"
+          printf 'CMAP' > "$work/synth-overlay/System/Option/Option_Display.cmap"
+          cp -a build-school-days-linux/bin/SchoolDaysEmbeddedBinaryTest "$work/run/SchoolDaysEmbeddedBinaryTest"
+          python3 tools/embed_executable_assets.py --format elf \
+            --target "$work/run/SchoolDaysEmbeddedBinaryTest" \
+            --assets "$work/synth-assets" \
+            --overlay "$work/synth-overlay"
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+            "$work/run/SchoolDaysEmbeddedBinaryTest" --expect-embedded
+          # Also embed into a relocated copy of SchoolDays ELF with ZERO assets/ folder
+          cp -a build-school-days-linux/outputs/SchoolDays/SchoolDays "$work/run/SchoolDays"
+          cp -a build-school-days-linux/outputs/SchoolDays/libs "$work/run/libs"
+          python3 tools/embed_executable_assets.py --format elf \
+            --target "$work/run/SchoolDays" \
+            --assets "$work/synth-assets" \
+            --overlay "$work/synth-overlay"
+          file "$work/run/SchoolDays" | grep -q 'ELF 64-bit LSB.*x86-64'
+          ldd "$work/run/SchoolDays" | (! grep -q 'not found')
+          test ! -d "$work/run/assets"
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$work/run/SchoolDays" --help >/dev/null
+          echo "Linux ELF embedded assets verification passed"
 
       - name: Test moved/relocated package under Xvfb + Mesa OpenGL and Software
         run: |

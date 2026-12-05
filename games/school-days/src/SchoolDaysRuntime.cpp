@@ -1022,7 +1022,9 @@ void Runtime::shutdown() {
   backlogPresenter.Close();
   subtitles.reset();
   gameScene.reset();
+#if !defined(KOTONOHA_DISTRIBUTION_BUILD)
   engineSplash.reset();
+#endif
   logoSplash.reset();
   saveMenu.reset();
 #if !defined(KOTONOHA_DISTRIBUTION_BUILD)
@@ -3605,13 +3607,16 @@ void Runtime::update() {
     const auto active = GetActiveScenes();
     for (auto *scene : active) scene->update();
     const bool logo = std::find(active.begin(), active.end(), logoSplash.get()) != active.end();
+#if !defined(KOTONOHA_DISTRIBUTION_BUILD)
     if (!logo && engineSplash && engineSplash->finished()) {
       RemoveScene(engineSplash.get());
       // The logo's three-second envelope begins when its stage becomes
       // active, after the preceding engine splash has completed.
       logoSplash->restart();
       AddScene(logoSplash.get(), Kotonoha::GameState::Splash);
-    } else if (logo && logoSplash->finished()) {
+    } else
+#endif
+    if (logo && logoSplash->finished()) {
       finishSplash();
     }
     return;

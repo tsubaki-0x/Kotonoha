@@ -1,4 +1,5 @@
 #include "SchoolDaysAssets.hpp"
+#include "SchoolDaysEmbeddedAssets.hpp"
 #include "SchoolDaysOverlaySelection.hpp"
 
 #include <Kotonoha/Filesystem/StoragePaths.hpp>
@@ -85,8 +86,14 @@ std::string SelectDisplayOptionsOverlay(const std::string &requested,
   if (const char *base = SDL_GetBasePath(); base && *base)
     executableRoot = OverlaySelection::InstallationRootFromExecutableBase(base);
 #endif
-  return OverlaySelection::Select(executableRoot, requested,
-                                  allowAutomaticOverlay).string();
+  auto selected = OverlaySelection::Select(executableRoot, requested,
+                                           allowAutomaticOverlay);
+  if (selected.empty() && allowAutomaticOverlay && requested.empty()) {
+    const auto embedded = SchoolDays::EmbeddedOverlayRoot();
+    if (!embedded.empty() && OverlaySelection::HasDisplayOptions(embedded))
+      selected = embedded;
+  }
+  return selected.string();
 }
 }
 

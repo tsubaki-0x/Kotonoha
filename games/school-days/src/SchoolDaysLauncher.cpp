@@ -3,6 +3,7 @@
 #include <Kotonoha/integrations/RichPresence.hpp>
 #include "SchoolDaysMobileProfile.hpp"
 #include "SchoolDaysAssets.hpp"
+#include "SchoolDaysEmbeddedAssets.hpp"
 #include "SchoolDaysOverlaySelection.hpp"
 #include "SchoolDaysWindowIcon.hpp"
 #include <Kotonoha/routing/SchoolDaysPlatform.hpp>
@@ -1373,7 +1374,13 @@ std::filesystem::path Launcher::effectiveOverlayRoot() const {
   if (const char *base = SDL_GetBasePath(); base && *base)
     executableRoot = OverlaySelection::InstallationRootFromExecutableBase(base);
 #endif
-  return OverlaySelection::Select(executableRoot, requested);
+  auto selected = OverlaySelection::Select(executableRoot, requested);
+  if (selected.empty() && requested.empty()) {
+    const auto embedded = SchoolDays::EmbeddedOverlayRoot();
+    if (!embedded.empty() && OverlaySelection::HasDisplayOptions(embedded))
+      selected = embedded;
+  }
+  return selected;
 }
 
 std::string Launcher::findSpanishJson() const {

@@ -49,6 +49,8 @@ int main() {
                 "School Days DIST must compile out generic Dialogue history");
   static_assert(!SchoolDays::Runtime::AndroidExtraMenuButtonCompiled,
                 "School Days DIST must compile out Android extra MENU button");
+  static_assert(!SchoolDays::Runtime::EngineSplashCompiled,
+                "School Days DIST must compile out Kotonoha engine splash screen");
   try {
     Kotonoha::EngineOptions options;
     Kotonoha::CommandLine command("School Days DIST", options);
