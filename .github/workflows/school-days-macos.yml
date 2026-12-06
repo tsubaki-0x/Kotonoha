@@ -41,8 +41,8 @@ jobs:
             runner: macos-15-intel
             triplet: macos-amd64-vcpkg
     env:
-      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-macos-dist-'))) && 'DIST' || 'DEV' }}
-      SD_DISTRIBUTION: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-macos-dist-'))) && 'ON' || 'OFF' }}
+      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (github.ref_name == 'hybrid' || endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-macos-dist-'))) && 'DIST' || 'DEV' }}
+      SD_DISTRIBUTION: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (github.ref_name == 'hybrid' || endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-macos-dist-'))) && 'ON' || 'OFF' }}
     steps:
       - uses: actions/checkout@v4
         with:
