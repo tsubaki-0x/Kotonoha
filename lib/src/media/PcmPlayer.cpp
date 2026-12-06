@@ -1,4 +1,5 @@
 #include <Kotonoha/media/PcmPlayer.hpp>
+#include <Kotonoha/media/PcmDiagnosticTap.hpp>
 
 #include <algorithm>
 #include <climits>
@@ -27,9 +28,20 @@ void SDLCALL PcmPlayer::Feed(void *user, SDL_AudioStream *stream,
       cursor = clip.loopStart;
     }
     const size_t n = std::min(want, v->frames - cursor);
-    if (!SDL_PutAudioStreamData(
-            stream, clip.samples.data() + cursor * size_t(clip.channels),
-            int(n) * frameBytes))
+    const int16_t *chunkPtr =
+        clip.samples.data() + cursor * size_t(clip.channels);
+    const bool ok =
+        SDL_PutAudioStreamData(stream, chunkPtr, int(n) * frameBytes);
+#if defined(KOTONOHA_ENABLE_PCM_DIAGNOSTICS) &&                                \
+    !defined(KOTONOHA_DISTRIBUTION_BUILD)
+    if (PcmDiagnosticTap::IsEnabled()) {
+      PcmDiagnosticTap::RecordInt16(
+          v->diagnosticStreamId, "PcmPlayer", clip.rate, clip.channels,
+          SDL_GetAudioStreamGain(stream), chunkPtr,
+          n * size_t(clip.channels), ok);
+    }
+#endif
+    if (!ok)
       break;
     cursor += n;
     want -= n;
@@ -47,6 +59,9 @@ bool PcmPlayer::Play(std::shared_ptr<AudioChannel> channel, Clip clip) {
   if (!std::isfinite(clip.gain) || clip.gain < 0.0f || clip.gain > 4.0f)
     return false;
   auto voice = std::make_unique<Voice>();
+#if defined(KOTONOHA_ENABLE_PCM_DIAGNOSTICS) && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+  voice->diagnosticStreamId = PcmDiagnosticTap::AllocateStreamId();
+#endif
   voice->frames = clip.samples.size() / size_t(clip.channels);
   voice->cursor = std::min(clip.startFrame, voice->frames);
   const SDL_AudioSpec spec{SDL_AUDIO_S16, clip.channels, clip.rate};

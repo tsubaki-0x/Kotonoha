@@ -75,7 +75,7 @@ std::vector<DebugNode> Engine::debugNodes() {
 }
 
 void Engine::debugJumpToNode(const std::string &id) {
-  if (runtime.GetState() != GameState::Gameplay)
+  if (runtime.GetState() != GameState::Gameplay && !runtime.hasCustomKtrf())
     throw std::logic_error("Start gameplay before jumping to a node");
   if (settingsMenu->isOpen())
     throw std::logic_error("Close engine settings before jumping to a node");
@@ -147,6 +147,7 @@ void Engine::loadKtrf(const std::string &path) {
       throw std::logic_error("Start gameplay before loading KTRF");
     GetVNManagerRuntime(*this).loadKtrf(path);
   }
+  debug->invalidateNodeInventory();
   SDL_LogInfo(LogCore, "Loaded KTRF: %s", path.c_str());
 }
 
@@ -313,7 +314,7 @@ Engine::Engine(Runtime &run, EngineOptions options)
       settings.renderer.empty() ? nullptr : settings.renderer.c_str()));
   if (!renderer ||
       !SDL_SetRenderLogicalPresentation(renderer.get(), view.x, view.y,
-                                        SDL_LOGICAL_PRESENTATION_LETTERBOX))
+                                        runtime.novelLogicalPresentation()))
     throw std::runtime_error(SDL_GetError());
   upscaler = std::make_unique<Upscaling>(*renderer);
   {
@@ -430,7 +431,12 @@ void Engine::applyWindowSettings(const EngineSettings &value, bool geometry) {
         const auto *desktop = SDL_GetDesktopDisplayMode(display);
         if (!desktop)
           throw std::runtime_error(SDL_GetError());
-        exclusive = *desktop;
+        // The desktop mode is not necessarily an enumerated exclusive mode.
+        // Ask SDL for an actual supported mode (normally the same desktop tuple).
+        check(SDL_GetClosestFullscreenDisplayMode(
+                  display, desktop->w, desktop->h, desktop->refresh_rate,
+                  true, &exclusive),
+              "Find desktop-sized exclusive fullscreen mode");
       }
       desiredMode = &exclusive;
     }
@@ -580,8 +586,15 @@ void Engine::applySettings(const EngineSettings &value, bool persist) {
     }
     throw;
   }
-  if (nextVNUI)
+  if (nextUI) {
+    nextUI->setTranslation(&translation);
+    nextUI->setPixelDensity(ui->pixelDensity());
+    ui = std::move(nextUI);
+  }
+  if (nextVNUI) {
+    nextVNUI->setPixelDensity(vnUI->pixelDensity());
     vnUI = std::move(nextVNUI);
+  }
   for (int category : {LogCore, LogConfig, LogMedia, LogUpscaler, LogUI})
 #if defined(KOTONOHA_DISTRIBUTION_BUILD)
     SDL_SetLogPriority(category, SDL_LOG_PRIORITY_ERROR);
@@ -953,7 +966,7 @@ void Engine::configureRenderSpace(RenderSpace space) {
     throw std::runtime_error(SDL_GetError());
   if (!SDL_SetRenderLogicalPresentation(renderer.get(), width, height,
                                         novel
-                                            ? SDL_LOGICAL_PRESENTATION_LETTERBOX
+                                            ? runtime.novelLogicalPresentation()
                                             : SDL_LOGICAL_PRESENTATION_STRETCH))
     throw std::runtime_error(SDL_GetError());
   SDL_FRect presentation;
@@ -1081,9 +1094,15 @@ SDL_AppResult Engine::dispatchEvent(EventPtr event) {
       (event->key.key == SDLK_F11 ||
        (event->key.key == SDLK_RETURN && (event->key.mod & SDL_KMOD_ALT)))) {
     auto value = settings;
-    value.mode = value.mode == WindowMode::Windowed ? WindowMode::Borderless
-                                                    : WindowMode::Windowed;
-    applySettings(value);
+    value.mode = value.mode == WindowMode::Windowed
+                     ? (runtime.preferExclusiveFullscreen() ? WindowMode::Exclusive
+                                                           : WindowMode::Borderless)
+                     : WindowMode::Windowed;
+    try {
+      applySettings(value);
+    } catch (const std::exception &error) {
+      SDL_LogError(LogConfig, "Fullscreen toggle: %s", error.what());
+    }
     return SDL_APP_CONTINUE;
   }
   if (event->type == SDL_EVENT_WINDOW_RESIZED &&
@@ -1414,7 +1433,6 @@ SDL_AppResult Engine::Iterate() {
       configureRenderSpace(RenderSpace::Screen);
     }
 #if !defined(KOTONOHA_DISTRIBUTION_BUILD)
-    debug->renderHUD(*renderer);
     debug->renderMenu(*renderer);
     runtime.devControlPump(*renderer);
 #endif

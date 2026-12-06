@@ -551,8 +551,10 @@ SDL_Texture &AssetProvider::stageTexture(RendererRef renderer,
   if (!created)
     throw std::runtime_error("Cannot upload picture " + id + ": " +
                              SDL_GetError());
-  if (auto *pipeline = Upscaling::forRenderer(renderer))
-    pipeline->process(*created, 0);
+  if (prewarmTextureUpscaling_) {
+    if (auto *pipeline = Upscaling::forRenderer(renderer))
+      pipeline->process(*created, 0);
+  }
   SDL_Texture &result = *created;
   textures.emplace(id, std::move(created));
   return result;

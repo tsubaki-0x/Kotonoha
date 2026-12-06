@@ -51,6 +51,9 @@ public:
 private:
   struct Voice {
     Clip clip;
+#if defined(KOTONOHA_ENABLE_PCM_DIAGNOSTICS) && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+    std::uint64_t diagnosticStreamId = 0;
+#endif
     size_t frames = 0;
     std::atomic<size_t> cursor{0}; // next frame to queue
     std::atomic<uint64_t> fed{0};  // frames queued so far
