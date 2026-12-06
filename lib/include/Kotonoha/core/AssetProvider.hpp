@@ -42,6 +42,7 @@ public:
 class AssetProvider {
   std::unordered_map<std::string, TexturePtr> textures;
   SDL_Renderer *textureRenderer = nullptr;
+  bool prewarmTextureUpscaling_ = true;
   AssetOverlay overlay;
   mutable std::deque<std::string> recentAudio_;
   mutable std::unordered_map<std::string, AudioClip> originalAudio_;
@@ -147,6 +148,10 @@ public:
   // CPU copy of the same scaled picture (RGBA32), not cached.
   SurfacePtr surface(RendererRef renderer, const std::string &id, float scale,
                      Upscaling *upscaling) const;
+  // Explicitly drawn content can opt out of eager upscaling on upload.
+  void setTextureUpscalePrewarm(bool enabled) noexcept {
+    prewarmTextureUpscaling_ = enabled;
+  }
   std::size_t cachedTextures() const;
   void clearCache();
 };

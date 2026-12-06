@@ -6,6 +6,7 @@
 #include <Kotonoha/core/UI.hpp>
 #include <Kotonoha/media/FFmpegSupport.hpp>
 #include <Kotonoha/media/MediaPlayer.hpp>
+#include <Kotonoha/media/PcmDiagnosticTap.hpp>
 #include <Kotonoha/media/upscaling/Upscaler.hpp>
 
 extern "C" {
@@ -112,6 +113,9 @@ struct MediaPlayer::State {
   SwsContext *scaler = nullptr;
   SwrContext *resampler = nullptr;
   SDLHandle<SDL_AudioStream, SDL_DestroyAudioStream> stream;
+#if defined(KOTONOHA_ENABLE_PCM_DIAGNOSTICS) && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+  std::uint64_t diagnosticStreamId = 0;
+#endif
   std::shared_ptr<AudioChannel> channel;
   TexturePtr texture;
   SDL_PixelFormat textureFormat = SDL_PIXELFORMAT_UNKNOWN;
@@ -486,10 +490,9 @@ struct MediaPlayer::State {
     attachedFontBytes += take;
   }
 
-  ~State() {
-#ifdef __EMSCRIPTEN__
-    endWebVideo();
-#endif
+  // Called only by the owner thread. Interrupt I/O before waiting for the
+  // producer; joining makes its final diagnostic counter observable.
+  void stopDecoder() {
     if (cancelled)
       cancelled->store(true);
     if (stream)
@@ -503,6 +506,13 @@ struct MediaPlayer::State {
       SDL_WaitThread(decoderThread, nullptr);
       decoderThread = nullptr;
     }
+  }
+
+  ~State() {
+#ifdef __EMSCRIPTEN__
+    endWebVideo();
+#endif
+    stopDecoder();
     if (channel && stream)
       channel->detach(stream.get());
     stream.reset();
@@ -796,9 +806,22 @@ struct MediaPlayer::State {
   void putAudio(const std::vector<float> &samples, std::size_t offset = 0) {
     if (offset >= samples.size())
       return;
-    if (!SDL_PutAudioStreamData(
-            stream.get(), samples.data() + offset,
-            static_cast<int>((samples.size() - offset) * sizeof(float))))
+    const std::size_t count = samples.size() - offset;
+    const float *dataPtr = samples.data() + offset;
+    const bool ok = SDL_PutAudioStreamData(
+        stream.get(), dataPtr, static_cast<int>(count * sizeof(float)));
+#if defined(KOTONOHA_ENABLE_PCM_DIAGNOSTICS) &&                                \
+    !defined(KOTONOHA_DISTRIBUTION_BUILD)
+    if (PcmDiagnosticTap::IsEnabled()) {
+      const char *label =
+          channel ? channel->getName().c_str() : "MediaPlayer";
+      const float gain = stream ? SDL_GetAudioStreamGain(stream.get()) : -1.0f;
+      PcmDiagnosticTap::RecordFloat32(
+          diagnosticStreamId,
+          label, 48000, 2, gain, dataPtr, count, ok);
+    }
+#endif
+    if (!ok)
       throw std::runtime_error(SDL_GetError());
   }
 
@@ -1384,6 +1407,7 @@ void MediaPlayer::adoptPreparedInputUnchecked(
         next->webVideoSession, playbackRate_);
 
     soundtrack.reset();
+    retireState();
     state = std::move(next);
 
     clockStart = SDL_GetTicksNS();
@@ -1399,6 +1423,9 @@ void MediaPlayer::adoptPreparedInputUnchecked(
         SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr));
     if (!next->stream)
       throw std::runtime_error(SDL_GetError());
+#if defined(KOTONOHA_ENABLE_PCM_DIAGNOSTICS) && !defined(KOTONOHA_DISTRIBUTION_BUILD)
+    next->diagnosticStreamId = PcmDiagnosticTap::AllocateStreamId();
+#endif
     if (!SDL_SetAudioStreamFrequencyRatio(next->stream.get(),
                                           static_cast<float>(playbackRate_)))
       throw std::runtime_error(SDL_GetError());
@@ -1413,6 +1440,7 @@ void MediaPlayer::adoptPreparedInputUnchecked(
 #endif
   }
   soundtrack.reset();
+  retireState();
   state = std::move(next);
   clockStart = SDL_GetTicksNS();
   pausedAt = clockStart;
@@ -1466,9 +1494,23 @@ void MediaPlayer::openSoundtrack(const AssetProvider &assets,
   }
 }
 
+void MediaPlayer::retireState() {
+  if (!state)
+    return;
+  state->stopDecoder();
+  retiredAudioCorrections_ += state->audioCorrections;
+  state.reset();
+}
+
+int MediaPlayer::takeRetiredAudioCorrections() {
+  const int result = retiredAudioCorrections_;
+  retiredAudioCorrections_ = 0;
+  return result;
+}
+
 void MediaPlayer::stop() {
   soundtrack.reset();
-  state.reset();
+  retireState();
   pausedAt = 0;
   clockOffset = 0.0;
 }
@@ -1532,7 +1574,7 @@ float MediaPlayer::audioGain() const {
   if (!state || !state->stream)
     throw std::logic_error("Media has no audio stream");
   const float gain = SDL_GetAudioStreamGain(state->stream.get());
-  if (gain < 0)
+  if (!std::isfinite(gain) || gain < 0)
     throw std::runtime_error(SDL_GetError());
   return gain;
 }
@@ -1921,10 +1963,12 @@ void MediaPlayer::render(RendererRef renderer, Upscaling *upscaler) {
 }
 
 void MediaPlayer::render(RendererRef renderer, const SDL_FRect &area,
-                         Upscaling *upscaler, bool stretch) {
+                         Upscaling *upscaler, bool stretch, bool allowUpscaling) {
   if (!hasVideoFrame())
     return;
-  if (!upscaler)
+  if (!allowUpscaling)
+    upscaler = nullptr;
+  else if (!upscaler)
     upscaler = Upscaling::forRenderer(renderer);
   float w = area.w, h = area.w / static_cast<float>(state->aspect);
   if (stretch) {

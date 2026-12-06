@@ -41,6 +41,8 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../buildsystems/cmake/dependencies/Kotonoha
 
 option(KOTONOHA_BUNDLE_LOCAL_GAME_ASSETS
         "Include locally supplied game assets in application bundles" ON)
+option(KOTONOHA_ENABLE_PCM_DIAGNOSTICS
+        "Enable opt-in DEV-only generic pre-mix PCM diagnostic ring-tap" OFF)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../buildsystems/cmake/dependencies/KotonohaMedia.cmake")
 
@@ -110,8 +112,14 @@ endif()
 if(DEFINED KOTONOHA_ENABLE_UPSCALER AND NOT KOTONOHA_ENABLE_UPSCALER)
     list(FILTER KOTONOHA_ENGINE_SOURCES EXCLUDE REGEX "/media/upscaling/(MPVCompatibleUpscaler|MetalFXUpscaler)\\.(cpp|mm)$")
 endif()
+if(NOT KOTONOHA_ENABLE_PCM_DIAGNOSTICS OR KOTONOHA_DISTRIBUTION_BUILD)
+    list(FILTER KOTONOHA_ENGINE_SOURCES EXCLUDE REGEX "/media/PcmDiagnosticTap\\.cpp$")
+endif()
 
 add_library(KotonohaEngine ${KOTONOHA_LIB_TYPE} ${KOTONOHA_ENGINE_SOURCES})
+if(KOTONOHA_ENABLE_PCM_DIAGNOSTICS AND NOT KOTONOHA_DISTRIBUTION_BUILD)
+    target_compile_definitions(KotonohaEngine PUBLIC KOTONOHA_ENABLE_PCM_DIAGNOSTICS=1)
+endif()
 if(KOTONOHA_DISTRIBUTION_BUILD)
     # PUBLIC reaches CLI consumers, game ports and their tests as well.
     target_compile_definitions(KotonohaEngine PUBLIC KOTONOHA_DISTRIBUTION_BUILD=1)
