@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # The fork also carries an experimental AIR Standard Edition port that is
 # configured as a standalone CMake project, not a canonical launcher/flavor
 # entry. Do not silently expand the upstream release matrix to distribute it.
-STANDALONE_UNRELEASED_PORTS = {"air"}
+STANDALONE_UNRELEASED_PORTS = {"air", "cross-days"}
 
 
 def audit() -> list[str]:

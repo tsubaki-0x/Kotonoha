@@ -124,6 +124,7 @@
     <ClCompile Include="$(RepoRoot)lib\src\media\AudioMixer.cpp" />
     <ClCompile Include="$(RepoRoot)lib\src\media\MediaDecoder.cpp" />
     <ClCompile Include="$(RepoRoot)lib\src\media\MediaPlayer.cpp" />
+    <ClCompile Include="$(RepoRoot)lib\src\media\PcmDiagnosticTap.cpp" />
     <ClCompile Include="$(RepoRoot)lib\src\media\PcmPlayer.cpp" />
     <ClCompile Include="$(RepoRoot)lib\src\media\SaveImage.cpp" />
     <ClCompile Include="$(RepoRoot)lib\src\media\SurfaceTexture.cpp" />

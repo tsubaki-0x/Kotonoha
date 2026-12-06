@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -454,9 +453,7 @@ bool PcmDiagnosticTap::WriteSummaryJson(
   if (outputPath.has_parent_path()) {
     std::filesystem::create_directories(outputPath.parent_path(), ec);
   }
-  std::ofstream out(outputPath, std::ios::binary | std::ios::trunc);
-  if (!out.is_open())
-    return false;
+  std::ostringstream out;
 
   struct StreamAgg {
     std::string label;
@@ -549,7 +546,11 @@ bool PcmDiagnosticTap::WriteSummaryJson(
   }
   out << "  ]\n";
   out << "}\n";
-  return out.good();
+  if (!out.good())
+    return false;
+  const std::string payload = out.str();
+  return SDL_SaveFile(outputPath.string().c_str(), payload.data(),
+                      payload.size());
 }
 
 } // namespace Kotonoha

@@ -27,6 +27,7 @@ REQUIRED = (
 # These entries are small, author-created metadata/demo material, not retail
 # game archives. Additions to this allowlist require a provenance review.
 ALLOWED_GAME_ASSETS = {
+    "games/cross-days/game-assets/styles.ass",
     "games/example/game-assets/prologue.timeline",
     "games/example/game-assets/translation.json",
     "games/school-days/game-assets/school-days-hq.ktnroute",

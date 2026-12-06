@@ -1789,6 +1789,10 @@ float DebugOverlay::framePaddingX() const {
 }
 
 void DebugOverlay::renderMenu(RendererRef renderer) {
+  if (screenshotPending) {
+    screenshotPending = false;
+    takeScreenshot(renderer);
+  }
   // Keep startup lazy: only build ImGui when a debug applet or HUD is active.
   if (!imguiReady_ && !isVisible() && !settings.showFPS &&
       !settings.showNodeClock)
