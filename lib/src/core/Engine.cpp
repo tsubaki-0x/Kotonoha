@@ -199,9 +199,32 @@ SDLSession::SDLSession(const Runtime &runtime) {
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
   if (!SDL_SetAppMetadata(runtime.name.c_str(), runtime.version.c_str(),
                           runtime.identify.c_str()) ||
-      !SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_EVENTS |
-                SDL_INIT_GAMEPAD))
+      !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD))
     throw std::runtime_error(SDL_GetError());
+  if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    const std::string audioError = SDL_GetError();
+    const char *explicitDriver = SDL_getenv("SDL_AUDIO_DRIVER");
+    if (!explicitDriver || !*explicitDriver)
+      explicitDriver = SDL_getenv("SDL_AUDIODRIVER");
+    bool fallbackReady = false;
+    if (!explicitDriver || !*explicitDriver) {
+      // Last-resort fallback on systems without a working audio daemon/device
+      // (e.g. headless Linux, VMs without sound hardware, stopped audio
+      // server): keep A/V timing and MediaPlayer streams functional via SDL's
+      // silent dummy audio driver rather than aborting startup.
+      SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy",
+                              SDL_HINT_OVERRIDE);
+      fallbackReady = SDL_InitSubSystem(SDL_INIT_AUDIO);
+      SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+      if (fallbackReady)
+        SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,
+                    "Audio device unavailable (%s); continuing with silent "
+                    "dummy audio driver.",
+                    audioError.c_str());
+    }
+    if (!fallbackReady)
+      throw std::runtime_error(audioError);
+  }
   int count = 0;
   SDLMemoryPtr<SDL_JoystickID> ids{SDL_GetGamepads(&count)};
   for (int i = 0; ids && i < count; ++i)

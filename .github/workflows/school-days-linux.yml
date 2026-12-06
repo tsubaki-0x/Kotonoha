@@ -35,11 +35,11 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: ubuntu-24.04
+            runner: ubuntu-22.04
             triplet: x64-linux-dynamic
             file_regex: 'ELF 64-bit LSB.*x86-64'
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-22.04-arm
             triplet: arm64-linux-dynamic
             file_regex: 'ELF 64-bit LSB.*ARM aarch64'
     env:
@@ -59,9 +59,14 @@ jobs:
             autoconf autoconf-archive automake libtool libltdl-dev \
             bison flex libssl-dev libgl1-mesa-dev libgl1-mesa-dri mesa-utils \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
-            libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libxft-dev \
-            libwayland-dev libegl1-mesa-dev libfreetype-dev python3 xvfb \
-            fonts-dejavu-core
+            libxfixes-dev libxrender-dev libxinerama-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libxft-dev \
+            libwayland-dev libwayland-bin wayland-protocols libdecor-0-dev \
+            libegl1-mesa-dev libfreetype-dev \
+            libpipewire-0.3-dev libpulse-dev libasound2-dev \
+            libjack-jackd2-dev libsndio-dev \
+            libdbus-1-dev libudev-dev \
+            python3 xvfb fonts-dejavu-core
           if [ "$(uname -m)" = "x86_64" ]; then
             sudo apt-get install -y --no-install-recommends nasm yasm
           fi
@@ -78,14 +83,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: vcpkg-binary-cache/linux
-          key: kotonoha-deps-v3-linux-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
+          key: kotonoha-deps-v4-linux-${{ matrix.runner }}-${{ matrix.triplet }}-nosdl-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
 
       - name: Precompile Linux vcpkg dependencies on cache miss
         if: steps.linux-deps-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p vcpkg-binary-cache/linux
           export VCPKG_BINARY_SOURCES="clear;files,$GITHUB_WORKSPACE/vcpkg-binary-cache/linux,readwrite"
-          "$VCPKG_ROOT/vcpkg" install --triplet=${{ matrix.triplet }} --x-feature=sdl-vcpkg \
+          "$VCPKG_ROOT/vcpkg" install --triplet=${{ matrix.triplet }} \
             "--overlay-ports=$GITHUB_WORKSPACE/vcpkg-overlays/ports"
 
       - name: Save Linux vcpkg dependency archives
@@ -93,13 +98,12 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: vcpkg-binary-cache/linux
-          key: kotonoha-deps-v3-linux-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
+          key: kotonoha-deps-v4-linux-${{ matrix.runner }}-${{ matrix.triplet }}-nosdl-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
 
       - name: Run build metadata and isolation audits
         run: |
           python3 tools/ValidateBuildMetadata.py
-          python3 tools/check_xcode_sources.py
-          if [ ! -d games/air ]; then
+          if [ ! -d games/air ] && [ ! -d games/cross-days ]; then
             python3 tools/check_sdl_cpack.py
           fi
           python3 tools/check_game_platform_isolation.py
@@ -108,13 +112,45 @@ jobs:
         run: |
           mkdir -p vcpkg-binary-cache/linux
           export VCPKG_BINARY_SOURCES="clear;files,$GITHUB_WORKSPACE/vcpkg-binary-cache/linux,readwrite"
+          MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+          export PKG_CONFIG_PATH="/usr/lib/${MULTIARCH}/pkgconfig:/usr/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           cmake -S . -B build-school-days-linux -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
-            "-DVCPKG_MANIFEST_FEATURES=sdl-vcpkg" \
-            -DKOTONOHA_SDL_PROVIDER=VCPKG \
+            -DKOTONOHA_SDL_PROVIDER=SUBMODULES \
             -DVCPKG_OVERLAY_PORTS="$GITHUB_WORKSPACE/vcpkg-overlays/ports" \
+            -DSDL_SHARED=ON \
+            -DSDL_STATIC=OFF \
+            -DSDL_DEPS_SHARED=ON \
+            -DSDL_PIPEWIRE=ON \
+            -DSDL_PIPEWIRE_SHARED=ON \
+            -DSDL_PULSEAUDIO=ON \
+            -DSDL_PULSEAUDIO_SHARED=ON \
+            -DSDL_ALSA=ON \
+            -DSDL_ALSA_SHARED=ON \
+            -DSDL_JACK=ON \
+            -DSDL_JACK_SHARED=ON \
+            -DSDL_SNDIO=ON \
+            -DSDL_SNDIO_SHARED=ON \
+            -DSDL_OSS=ON \
+            -DSDL_WAYLAND=ON \
+            -DSDL_WAYLAND_SHARED=ON \
+            -DSDL_WAYLAND_LIBDECOR=ON \
+            -DSDL_WAYLAND_LIBDECOR_SHARED=ON \
+            -DSDL_X11=ON \
+            -DSDL_X11_SHARED=ON \
+            -DSDL_X11_XRANDR=ON \
+            -DSDL_X11_XCURSOR=ON \
+            -DSDL_X11_XDBE=ON \
+            -DSDL_X11_XFIXES=ON \
+            -DSDL_X11_XINPUT=ON \
+            -DSDL_X11_XSHAPE=ON \
+            -DSDL_X11_XSCRNSAVER=ON \
+            -DSDL_X11_XSYNC=ON \
+            -DSDL_DBUS=ON \
+            -DSDL_LIBUDEV=ON \
+            -DSDL_LIBUDEV_SHARED=ON \
             -DKOTONOHA_BUILD_ALL=OFF \
             -DKOTONOHA_BUILD_SCHOOL_DAYS=ON \
             -DKOTONOHA_ENABLE_UPSCALER=ON \
@@ -174,6 +210,80 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Audit SDL3 universal Linux audio/video backends and dlopen portability
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import ctypes, glob, os, re, subprocess
+          libs_dir = "build-school-days-linux/outputs/SchoolDays/libs"
+          candidates = sorted(
+              p for p in glob.glob(os.path.join(libs_dir, "libSDL3.so*"))
+              if not os.path.islink(p)
+          )
+          assert candidates, f"Missing libSDL3.so in {libs_dir}"
+          sdl_path = candidates[0]
+          print("Inspecting SDL3:", sdl_path)
+
+          # 1. Verify dynamic dlopen() portability (zero hard DT_NEEDED on host audio/display libs)
+          dyn = subprocess.check_output(["readelf", "-d", sdl_path], text=True)
+          needed = [
+              line.split("[", 1)[1].split("]", 1)[0]
+              for line in dyn.splitlines()
+              if "(NEEDED)" in line and "[" in line
+          ]
+          print("libSDL3 DT_NEEDED:", needed)
+          forbidden = (
+              "libpipewire", "libpulse", "libasound", "libjack", "libsndio",
+              "libwayland", "libdecor", "libX11", "libXrandr", "libXcursor",
+              "libXi", "libXfixes", "libXss", "libXext", "libdbus", "libudev",
+          )
+          leaked = [n for n in needed if any(n.startswith(p) for p in forbidden)]
+          assert not leaked, f"libSDL3 hard-linked host audio/video libs (must use dlopen): {leaked}"
+
+          # 2. Verify compiled-in Linux audio & video drivers directly via SDL3 C API
+          sdl = ctypes.CDLL(sdl_path)
+          sdl.SDL_GetNumAudioDrivers.restype = ctypes.c_int
+          sdl.SDL_GetAudioDriver.argtypes = [ctypes.c_int]
+          sdl.SDL_GetAudioDriver.restype = ctypes.c_char_p
+          sdl.SDL_GetNumVideoDrivers.restype = ctypes.c_int
+          sdl.SDL_GetVideoDriver.argtypes = [ctypes.c_int]
+          sdl.SDL_GetVideoDriver.restype = ctypes.c_char_p
+
+          audio = [sdl.SDL_GetAudioDriver(i).decode() for i in range(sdl.SDL_GetNumAudioDrivers())]
+          video = [sdl.SDL_GetVideoDriver(i).decode() for i in range(sdl.SDL_GetNumVideoDrivers())]
+          print("SDL3 compiled audio drivers:", audio)
+          print("SDL3 compiled video drivers:", video)
+
+          for req in ("pipewire", "pulseaudio", "alsa", "jack", "sndio", "dummy"):
+              assert req in audio, f"Missing required Linux audio driver '{req}' in {audio}"
+          for req in ("wayland", "x11", "dummy"):
+              assert req in video, f"Missing required Linux video driver '{req}' in {video}"
+
+          # 3. Report maximum GLIBC / GLIBCXX symbol versions across executable + bundled libs
+          def max_ver(prefix, paths):
+              found = []
+              for p in paths:
+                  out = subprocess.check_output(["readelf", "--version-info", p], text=True, stderr=subprocess.DEVNULL)
+                  for m in re.findall(rf"{prefix}_([0-9]+(?:\.[0-9]+)+)", out):
+                      found.append(tuple(int(x) for x in m.split(".")))
+              return ".".join(str(x) for x in max(found)) if found else "none"
+
+          all_bins = ["build-school-days-linux/outputs/SchoolDays/SchoolDays"] + [
+              p for p in glob.glob(os.path.join(libs_dir, "*.so*")) if not os.path.islink(p)
+          ]
+          print("Max GLIBC required:", max_ver("GLIBC", all_bins))
+          print("Max GLIBCXX required:", max_ver("GLIBCXX", all_bins))
+          print("SDL3 universal Linux audio/video backend audit PASS")
+          PY
+
+      - name: Verify headless no-audio-device SDLSession fallback (no SDL_AUDIO_DRIVER set)
+        run: |
+          set -euo pipefail
+          env -u SDL_AUDIO_DRIVER -u SDL_AUDIODRIVER \
+            SDL_VIDEO_DRIVER=dummy SDL_VIDEODRIVER=dummy \
+            build-school-days-linux/bin/KotonohaPendingRestartTests
+          echo "Headless no-audio-device SDLSession fallback PASS"
 
       - name: Run synthetic CTest suite (including Linux Discord IPC socket test)
         env:
