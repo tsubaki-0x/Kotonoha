@@ -689,8 +689,10 @@ AssetProvider::uploadTexture(RendererRef renderer, const std::string &id,
   if (!created)
     throw std::runtime_error("Cannot upload picture " + id + ": " +
                              SDL_GetError());
-  if (auto *pipeline = Upscaling::forRenderer(renderer))
-    pipeline->process(*created, 0);
+  if (prewarmTextureUpscaling_) {
+    if (auto *pipeline = Upscaling::forRenderer(renderer))
+      pipeline->process(*created, 0);
+  }
   return storeTexture(id, std::move(created));
 }
 

@@ -56,6 +56,8 @@ class DebugOverlay {
   std::vector<DebugNode> cachedRuntimeNodes, cachedEngineNodes;
   bool nodesStale = true;
   std::string lastNodeCatalogKey;
+  std::string cachedAssetNode;
+  std::vector<std::string> cachedNodeAssets;
   void refreshNodes();
   char assetPath[1024]{};
   std::string previewAsset;
@@ -79,6 +81,8 @@ class DebugOverlay {
   bool showOptionsWindow = false;
   bool showDubbingWindow = false;
   bool showInfoWindow = false;
+  bool showInspectorWindow = false;
+  std::string lastRuntimeNode;
   std::string selectedTransNodeStr;
   bool followActiveTranslation = false;
   bool scrollActiveTranslation = false, scrollActiveTranslationNode = false;
@@ -86,6 +90,7 @@ class DebugOverlay {
   std::vector<std::string> availableVNFonts;
   std::vector<std::string> availableUIFonts;
   std::string uiFontDraft;
+  std::string loadedFontPath;
   bool uiFontDraftReady = false;
   char transSearchFilter[128]{};
   Translation::SourceTexts cachedManagerSources;
@@ -106,6 +111,7 @@ class DebugOverlay {
   void drawTranslationEditor();
   void drawTranslationWindow();
   void drawAppletHub();
+  void drawInspectorWindow();
   void drawOptionsWindow();
   void drawDubbingWindow();
   void drawInfoWindow();
@@ -143,9 +149,17 @@ public:
   // engine's context lives in the runtime library, not in the test executable.
   float framePaddingX() const;
   void openOptions() { showOptionsWindow = true; }
+  // Same lazy lookup used by the inspector; never activate the selected node.
+  const std::vector<std::string> &selectedNodeAssets(const DebugNode &node);
+  void invalidateSelectedNodeAssets() { cachedAssetNode.clear(); }
+  void invalidateNodeInventory() {
+    nodesStale = transSourcesStale = true;
+    invalidateSelectedNodeAssets();
+  }
   bool isVisible() const {
-    return visible || showOptionsWindow || showTranslationWindow ||
-           showDubbingWindow || showInfoWindow || showAssetTextViewer;
+    return visible || showInspectorWindow || showOptionsWindow ||
+           showTranslationWindow || showDubbingWindow || showInfoWindow ||
+           showAssetTextViewer;
   }
   bool pausesStory() const { return isVisible() && !settings.ignorePause; }
   void setVisible(bool value);

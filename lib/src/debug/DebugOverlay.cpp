@@ -116,7 +116,8 @@ DebugOverlay::DebugOverlay(Engine &engine) : engine(engine) {
 void DebugOverlay::ensureImGui() {
   if (imguiReady_)
     return;
-  ImGuiTheme::loadFonts();
+  loadedFontPath = engine.GetSettings().fontPath;
+  ImGuiTheme::loadFonts(loadedFontPath);
   ImGuiTheme::apply(1);
   if (!ImGui_ImplSDL3_InitForSDLRenderer(&engine.GetWindow(),
                                          &engine.GetRenderer())) {
@@ -147,6 +148,7 @@ void DebugOverlay::reloadFonts(const std::string &fontPath) {
     return; // The lazy context will load fonts when it is first created.
   ImGui::SetCurrentContext(ImGui::GetCurrentContext());
   ImGuiTheme::loadFonts(fontPath);
+  loadedFontPath = fontPath;
 }
 
 bool DebugOverlay::handleEvent(EventRef event) {
@@ -172,7 +174,13 @@ bool DebugOverlay::handleEvent(EventRef event) {
   }
   if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
     if (event.key.key == SDLK_F10) {
-      setVisible(!isVisible());
+      // F10 always opens the hub if another applet alone is open.
+      setVisible(!visible);
+      return true;
+    }
+    if (event.key.key == SDLK_F6) {
+      showInspectorWindow = !showInspectorWindow;
+      if (showInspectorWindow) nodesStale = true;
       return true;
     }
     if (event.key.key == SDLK_F9) {
@@ -227,8 +235,10 @@ std::string DebugOverlay::nodeClockText(bool eventClock, bool nodeClock) const {
   if (node.empty())
     return settings.nodeLabel + ": --";
   std::ostringstream text;
-  text << settings.nodeLabel << ": " << node << std::fixed
-       << std::setprecision(2);
+  const auto selection = engine.GetRuntime().debugNodeSelectionId();
+  text << settings.nodeLabel << ": ";
+  if (!selection.empty() && selection != node) text << selection << " | ";
+  text << node << std::fixed << std::setprecision(2);
   if (eventClock)
     text << " | " << settings.clockLabel << ": " << engine.activeEventSeconds()
          << "s";
@@ -293,8 +303,8 @@ void DebugOverlay::takeScreenshot(RendererRef renderer) {
                      std::to_string(copy) + extension);
     }
 
-    // renderHUD runs before the ImGui pass, so the backbuffer still holds the
-    // fully composed game frame in Screen render space.
+    // Runs before the ImGui pass, so the backbuffer still holds the fully
+    // composed game frame in Screen render space.
     SurfacePtr frame(SDL_RenderReadPixels(&renderer, nullptr));
     if (!frame)
       throw std::runtime_error(std::string("Cannot read frame: ") +
@@ -315,31 +325,35 @@ void DebugOverlay::takeScreenshot(RendererRef renderer) {
   }
 }
 
-void DebugOverlay::renderHUD(RendererRef renderer) {
-  if (screenshotPending) {
-    screenshotPending = false;
-    takeScreenshot(renderer);
-  }
-  auto &ui = engine.GetUI();
-  const auto size = UI::viewSize(renderer);
-  const float width = std::max(1.0f, size.x - 20);
-  const auto [performance, node] = hudText(width);
-  const auto performanceSize = ui.textSize(performance, width);
-  if (!performance.empty())
-    ui.text(renderer, performance, 10, 10, width, {100, 200, 255, 255});
-  if (!node.empty()) {
-    const bool stacked =
-        !performance.empty() &&
-        performanceSize.x + ui.textSize(node, 65535).x + 10 > width;
-    const float nodeWidth =
-        stacked ? width
-                : std::max(1.0f, width - performanceSize.x -
-                                     (performance.empty() ? 0 : 10));
-    const auto measured = ui.textSize(node, nodeWidth);
-    const float x = std::max(10.0f, size.x - measured.x - 10);
-    const float y = stacked ? 10 + performanceSize.y : 10;
-    ui.text(renderer, node, x, y, nodeWidth, {255, 215, 100, 255});
-  }
+void DebugOverlay::renderHUD(RendererRef) {
+  // Submit diagnostic text in the same ImGui frame as the applet windows.
+  // This avoids the separate SDL_ttf texture path and render-space changes.
+  auto *draw = ImGui::GetBackgroundDrawList();
+  const auto display = ImGui::GetIO().DisplaySize;
+  const float margin = 10.0f, pad = 6.0f;
+  const float wrap = std::max(1.0f, display.x - 2 * (margin + pad));
+  const auto performance = settings.showFPS ? performanceText() : std::string{};
+  const auto node = settings.showNodeClock ? nodeClockText() : std::string{};
+  const auto size = [&](const std::string &value) {
+    return ImGui::CalcTextSize(value.c_str(), nullptr, false, wrap);
+  };
+  const auto p = size(performance), n = size(node);
+  const bool stacked = !performance.empty() && !node.empty() &&
+      p.x + n.x + 4 * pad + 3 * margin > display.x;
+  const auto drawText = [&](const std::string &value, ImVec2 pos,
+                            ImVec2 measured, ImU32 color) {
+    if (value.empty()) return;
+    draw->AddRectFilled(ImVec2(pos.x-pad,pos.y-pad),
+        ImVec2(pos.x+measured.x+pad,pos.y+measured.y+pad),
+        IM_COL32(0,0,0,210), 3.0f);
+    draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), pos, color,
+        value.c_str(), nullptr, wrap);
+  };
+  drawText(performance, ImVec2(margin+pad,margin+pad), p,
+           IM_COL32(100,200,255,255));
+  drawText(node, ImVec2(std::max(margin+pad,display.x-margin-pad-n.x),
+         margin+pad+(stacked?p.y+2*pad+margin:0)), n,
+         IM_COL32(255,215,100,255));
 }
 
 void DebugOverlay::drawInspector() {
@@ -490,6 +504,8 @@ void DebugOverlay::drawInspector() {
 
 void DebugOverlay::refreshNodes() {
   nodesStale = false;
+  cachedAssetNode.clear();
+  cachedNodeAssets.clear();
   try {
     cachedRuntimeNodes = engine.GetRuntime().debugNodes();
     // Engine::debugNodes() delegates to Runtime::debugNodes() when native
@@ -511,6 +527,7 @@ void DebugOverlay::setVisible(bool value) {
     nodesStale = true;
   visible = value;
   if (!value) {
+    showInspectorWindow = false;
     showOptionsWindow = false;
     showTranslationWindow = false;
     showDubbingWindow = false;
@@ -641,10 +658,17 @@ void DebugOverlay::drawKtrfTools() {
 
 void DebugOverlay::drawRuntimeNodes(const std::vector<DebugNode> &nodes) {
   ImGui::TextWrapped("%s", nodeClockText().c_str());
-  ImGui::TextWrapped(
-      "Jumping keeps current variables; earlier events are not replayed. "
-      "Replay-based saves are disabled after a jump until a normal "
-      "restart/load.");
+  ImGui::Text("%zu playable nodes", nodes.size());
+  const auto current = engine.GetRuntime().debugNodeSelectionId();
+  if (current != lastRuntimeNode) {
+    lastRuntimeNode = current;
+    if (!current.empty())
+      selectedRuntimeNode = current;
+  }
+  if (!current.empty() && ImGui::SmallButton("Select current node")) {
+    selectedRuntimeNode = current;
+    runtimeNodeFilter[0] = 0;
+  }
   ImGui::InputText("Filter nodes", runtimeNodeFilter,
                    sizeof(runtimeNodeFilter));
   std::string needle(runtimeNodeFilter);
@@ -671,7 +695,7 @@ void DebugOverlay::drawRuntimeNodes(const std::vector<DebugNode> &nodes) {
                                                  selectedRuntimeNode;
                                         })) {
     const auto &runtime = engine.GetRuntime();
-    const auto current = runtime.debugNode();
+    const auto currentNode = runtime.debugNode();
     const auto catalog = runtime.debugNodeCatalogKey();
     const auto clockKey = runtime.nodeClockKey();
     auto active = std::find_if(
@@ -684,13 +708,15 @@ void DebugOverlay::drawRuntimeNodes(const std::vector<DebugNode> &nodes) {
               !catalog.empty() && node->id.size() >= catalog.size() &&
               node->id.compare(node->id.size() - catalog.size(), catalog.size(),
                                catalog) == 0;
-          return node->id == current || prefix(current) ||
+          return node->id == currentNode || prefix(currentNode) ||
                  node->id == clockKey || node->id == catalog || catalogSuffix;
         });
     selectedRuntimeNode =
         active == filtered.end() ? filtered.front()->id : (*active)->id;
   }
-  ImGui::BeginChild("Runtime nodes", ImVec2(0, 210), ImGuiChildFlags_Borders);
+  ImGui::Text("%zu matching nodes", filtered.size());
+  ImGui::BeginChild("Runtime nodes", ImVec2(0, 210 * contentScale),
+                    ImGuiChildFlags_Borders);
   ImGuiListClipper clipper;
   clipper.Begin(static_cast<int>(filtered.size()));
   while (clipper.Step())
@@ -701,6 +727,10 @@ void DebugOverlay::drawRuntimeNodes(const std::vector<DebugNode> &nodes) {
         selectedRuntimeNode = node.id;
     }
   ImGui::EndChild();
+  ImGui::BeginDisabled(filtered.empty() ||
+      std::none_of(filtered.begin(), filtered.end(), [&](const DebugNode *n) {
+        return n->id == selectedRuntimeNode;
+      }));
   if (ImGuiTheme::primaryButton("Jump to selected node")) {
     try {
       engine.debugJumpToNode(selectedRuntimeNode);
@@ -713,11 +743,28 @@ void DebugOverlay::drawRuntimeNodes(const std::vector<DebugNode> &nodes) {
       SDL_LogError(LogCore, "Node jump: %s", error.what());
     }
   }
+  ImGui::EndDisabled();
   const auto node =
       std::find_if(nodes.begin(), nodes.end(), [&](const auto &item) {
         return item.id == selectedRuntimeNode;
       });
-  drawAssets(node->assets);
+  if (node != nodes.end() && !filtered.empty()) drawAssets(selectedNodeAssets(*node));
+  else ImGui::TextDisabled("No matching node.");
+}
+
+const std::vector<std::string> &DebugOverlay::selectedNodeAssets(const DebugNode &node) {
+  if (cachedAssetNode != node.id || cachedAssetNode.empty()) {
+    cachedNodeAssets = node.assets;
+    try {
+      if (auto resolved = engine.GetRuntime().debugNodeAssets(node.id))
+        cachedNodeAssets = std::move(*resolved);
+    } catch (const std::exception &error) {
+      previewError = error.what();
+      SDL_LogError(LogCore, "Node asset enumeration: %s", error.what());
+    }
+    cachedAssetNode = node.id;
+  }
+  return cachedNodeAssets;
 }
 
 void DebugOverlay::drawAssets(const std::vector<std::string> &nodeAssets) {
@@ -1535,6 +1582,10 @@ void DebugOverlay::drawMenuBar() {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("Applets")) {
+    if (ImGui::MenuItem("Node Jump / Scene Inspector", "F6", showInspectorWindow)) {
+      showInspectorWindow = true;
+      nodesStale = true;
+    }
     if (ImGui::MenuItem("Options", nullptr, showOptionsWindow))
       showOptionsWindow = true;
     if (ImGui::MenuItem("Translation", "F7", showTranslationWindow)) {
@@ -1583,6 +1634,12 @@ void DebugOverlay::drawAppletHub() {
                           BuildVersion::ShortCommit);
     }
     ImGui::TextWrapped("Branch: %s", BuildVersion::Branch);
+    ImGui::TextColored(ImGuiTheme::accent(), "%s", performanceText().c_str());
+    ImGui::TextWrapped("%s", nodeClockText().c_str());
+    ImGui::Checkbox("FPS HUD (F9)", &settings.showFPS);
+    ImGui::SameLine();
+    ImGui::Checkbox("Node / clock HUD (F8)", &settings.showNodeClock);
+    ImGui::Checkbox("Ignore pause", &settings.ignorePause);
     ImGuiTheme::sectionHeader("Applets");
     ImGui::TextWrapped("Inspect the current game, change settings, or open "
                        "individual tools. All applets can be moved and "
@@ -1620,10 +1677,31 @@ void DebugOverlay::drawAppletHub() {
       ImGui::SameLine();
     if (ImGuiTheme::primaryButton("System info", buttonSize))
       showInfoWindow = true;
+    if (ImGuiTheme::primaryButton("Node Jump / Scene Inspector (F6)",
+                                  ImVec2(-1, 42 * contentScale))) {
+      showInspectorWindow = true;
+      nodesStale = true;
+    }
     ImGui::SeparatorText("Scene inspector");
-    drawInspector();
+    if (!showInspectorWindow) drawInspector();
     if (!status.empty())
       ImGuiTheme::statusText(status.c_str(), statusError);
+  }
+  ImGui::End();
+}
+
+void DebugOverlay::drawInspectorWindow() {
+  if (!showInspectorWindow) return;
+  auto &io = ImGui::GetIO();
+  ImGui::SetNextWindowSize(
+      ImVec2(std::min(900 * contentScale, io.DisplaySize.x),
+             std::min(680 * contentScale, io.DisplaySize.y)),
+      ImGuiCond_FirstUseEver);
+  if (ImGui::Begin("Node Jump / Scene Inspector [F6]", &showInspectorWindow,
+                   ImGuiWindowFlags_MenuBar)) {
+    drawMenuBar();
+    drawInspector();
+    if (!status.empty()) ImGuiTheme::statusText(status.c_str(), statusError);
   }
   ImGui::End();
 }
@@ -1711,11 +1789,14 @@ float DebugOverlay::framePaddingX() const {
 }
 
 void DebugOverlay::renderMenu(RendererRef renderer) {
-  // Startup no longer builds the ImGui context or font atlas: the HUD uses
-  // the engine UI. Only an opened debug applet needs them.
-  if (!imguiReady_ && !isVisible())
+  // Keep startup lazy: only build ImGui when a debug applet or HUD is active.
+  if (!imguiReady_ && !isVisible() && !settings.showFPS &&
+      !settings.showNodeClock)
     return;
   ensureImGui();
+  // Font atlas changes must occur between ImGui frames, not inside a widget.
+  if (loadedFontPath != engine.GetSettings().fontPath)
+    reloadFonts(engine.GetSettings().fontPath);
   if (!SDL_SetRenderLogicalPresentation(&renderer, 0, 0,
                                         SDL_LOGICAL_PRESENTATION_DISABLED))
     throw std::runtime_error(SDL_GetError());
@@ -1758,7 +1839,9 @@ void DebugOverlay::renderMenu(RendererRef renderer) {
     contentScale = scale;
   }
   ImGuiFrameScope frame;
+  renderHUD(renderer);
   drawAppletHub();
+  drawInspectorWindow();
   drawOptionsWindow();
   drawTranslationWindow();
   drawDubbingWindow();
@@ -2030,9 +2113,12 @@ void DebugOverlay::drawDisplayTools() {
         }
       ImGui::EndCombo();
     }
-    if (upscaling.resolve(draft.upscaling.backend) == UpscaleBackend::MPV)
-      changed =
-          shaderPicker->draw(&engine.GetWindow(), draft.upscaling) || changed;
+    if (upscaling.resolve(draft.upscaling.backend) == UpscaleBackend::MPV &&
+        shaderPicker->draw(&engine.GetWindow(), draft.upscaling)) {
+      if (!draft.upscaling.shaderFiles.empty() && draft.upscaling.factor <= 1.0f)
+        draft.upscaling.factor = 2.0f;
+      changed = true;
+    }
     // 1.0 disables upscaling; anything above enables the backend.
     ImGui::SliderFloat("Factor", &upscaleFactor, 1, 4,
                        upscaleFactor <= 1 ? "Off (1.00x)" : "%.2fx");

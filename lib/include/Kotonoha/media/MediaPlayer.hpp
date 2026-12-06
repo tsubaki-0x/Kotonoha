@@ -21,6 +21,8 @@ class MediaPlayer {
                           bool audioOnly);
   std::unique_ptr<State> state;
   std::unique_ptr<MediaPlayer> soundtrack;
+  int retiredAudioCorrections_ = 0;
+  void retireState();
   Uint64 clockStart = 0, pausedAt = 0;
   double clockOffset = 0.0, playbackRate_ = 1.0;
   double bufferSeconds_ = -1.0;
@@ -96,6 +98,10 @@ public:
   double bufferedAudioSeconds() const;
   // Number of audio drift realignments since open (diagnostics).
   int audioCorrections() const;
+  // Owner-thread diagnostic: drain the final counts of retired decoder
+  // sessions, after their producer threads have stopped. Independent of
+  // audioCorrections(), which continues to describe only the open session.
+  int takeRetiredAudioCorrections();
   void stop();
   void releaseRendererResources();
   void setPaused(bool paused);
@@ -120,7 +126,8 @@ public:
   // (pixel aspect ratio included); `stretch` fills `area` instead.
   void render(RendererRef renderer, Upscaling *upscaler = nullptr);
   void render(RendererRef renderer, const SDL_FRect &area,
-              Upscaling *upscaler = nullptr, bool stretch = false);
+              Upscaling *upscaler = nullptr, bool stretch = false,
+              bool allowUpscaling = true);
   bool hasVideoFrame() const;
   // Font payloads carried by the media container (e.g. Matroska attachments).
   // Collected while demuxing on the calling thread, bounded to 16 files / 8

@@ -54,6 +54,7 @@ class AssetProvider {
   std::uint64_t textureBytes_ = 0;
   std::uint64_t textureBudget_ = 0;
   std::uint64_t textureFrame_ = 1;
+  bool prewarmTextureUpscaling_ = true;
 
   void clearTextures();
   void useTextureRenderer(RendererRef renderer);
@@ -212,6 +213,10 @@ public:
   // CPU copy of the same scaled picture (RGBA32), not cached.
   SurfacePtr surface(RendererRef renderer, const std::string &id, float scale,
                      Upscaling *upscaling) const;
+  // Explicitly drawn content can opt out of eager upscaling on upload.
+  void setTextureUpscalePrewarm(bool enabled) noexcept {
+    prewarmTextureUpscaling_ = enabled;
+  }
   std::size_t cachedTextures() const;
   // Public read-only catalog of asset IDs (used by native prefetch seeding).
   std::vector<std::string> assetIds() const { return listAsset({}); }

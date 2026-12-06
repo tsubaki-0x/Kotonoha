@@ -146,6 +146,7 @@ public:
   // Games with a native, authored mobile menu button can own rendering and
   // activation rather than using the engine's generic InGameMenu component.
   virtual bool ownsMobileMenuButton() const { return false; }
+  virtual bool preferExclusiveFullscreen() const { return false; }
 
   // Engine-owned startup splash. beginEngineSplash() shows the shared brand
   // splash and defers the port's init() until it finishes; pumpEngineSplash()
@@ -265,6 +266,8 @@ public:
   // means the engine VNManager node is used. The engine's event clock resets
   // whenever this position changes.
   virtual std::string debugNode() const { return {}; }
+  // Exact identity in debugNodes(), independent of subtitle/asset scene keys.
+  virtual std::string debugNodeSelectionId() const { return debugNode(); }
   // Preserve upstream dialogue accessors for native script runtimes.
   // Kirikiri, Luca System and PMAIL override these to expose their current
   // dialogue to the engine without requiring a VNTextBox update.
@@ -285,6 +288,10 @@ public:
   // changes as the active scenario changes. Empty means static/no automatic
   // refresh, keeping expensive catalogs lazy for other ports.
   virtual std::string debugNodeCatalogKey() const { return {}; }
+  // Expensive native asset references can be resolved for the selected node
+  // alone. nullopt preserves the assets provided by the existing node list.
+  virtual std::optional<std::vector<std::string>>
+  debugNodeAssets(const std::string &) const { return std::nullopt; }
   // Logical audio IDs belonging to the active scene. Archive runtimes can
   // expose virtual IDs that do not exist as loose files.
   virtual std::vector<DebugAudioAsset> debugSceneAudio() { return {}; }
@@ -317,12 +324,16 @@ public:
   // Size of the logical render area (novel space) for this game. Engine
   // components are fitted into it from the 1280x720 design space.
   virtual SDL_Point viewport() const { return {1280, 720}; }
+  // Games may map their complete authored grid to the whole native output.
+  virtual SDL_RendererLogicalPresentation novelLogicalPresentation() const {
+    return SDL_LOGICAL_PRESENTATION_LETTERBOX;
+  }
   // Logical size a Novel scene draws in; it is fitted into viewport().
   // Default: the 1280x720 design space for engine components, the viewport
   // itself for the rest. Games override it for their native resolution.
   virtual SDL_FPoint sceneSize(const Scene &scene) const;
   // Renders / dispatches one Novel scene inside its sceneSize() frame.
-  void renderScene(Scene &scene, RendererRef renderer, float scale) const;
+  virtual void renderScene(Scene &scene, RendererRef renderer, float scale) const;
   bool dispatchEvent(Scene &scene, EventRef event) const;
 
   GameState GetState() const { return currentState; }
