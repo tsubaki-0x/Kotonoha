@@ -1,0 +1,26 @@
+# Never version commercial Cross Days content or private reverse-engineering outputs.
+# Ignore everything under game-assets/ except explicitly reviewed, non-proprietary
+# project-authored files (currently styles.ass; future cross-days.ktnroute will only
+# be unignored after R5 provenance and content review).
+/game-assets/*
+!/game-assets/styles.ass
+/Packs/
+/overlay-private/
+/overlays-private/
+/research-private/
+/reference-private/
+/build/
+/dist/
+*.gpk
+*.GPK
+*.mdf
+*.mds
+*.exe
+*.dll
+*.zip
+*.7z
+*.iso
+*.sav
+*.dat
+*.wmv
+*.ogg
