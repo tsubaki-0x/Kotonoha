@@ -27,13 +27,25 @@ concurrency:
 
 jobs:
   school-days-linux:
-    name: School Days Linux x86_64
-    runs-on: ubuntu-24.04
+    name: School Days Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            triplet: x64-linux-dynamic
+            file_regex: 'ELF 64-bit LSB.*x86-64'
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            triplet: arm64-linux-dynamic
+            file_regex: 'ELF 64-bit LSB.*ARM aarch64'
     env:
-      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'DIST' || 'DEV' }}
-      SD_DISTRIBUTION: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'ON' || 'OFF' }}
-      SD_ENABLE_MCP: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'OFF' || 'ON' }}
+      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (github.ref_name == 'hybrid' || endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'DIST' || 'DEV' }}
+      SD_DISTRIBUTION: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (github.ref_name == 'hybrid' || endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'ON' || 'OFF' }}
+      SD_ENABLE_MCP: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (github.ref_name == 'hybrid' || endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-linux-dist-'))) && 'OFF' || 'ON' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,12 +56,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential ninja-build cmake pkg-config patchelf zip unzip curl \
-            autoconf autoconf-archive automake libtool libltdl-dev nasm yasm \
+            autoconf autoconf-archive automake libtool libltdl-dev \
             bison flex libssl-dev libgl1-mesa-dev libgl1-mesa-dri mesa-utils \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
             libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libxft-dev \
             libwayland-dev libegl1-mesa-dev libfreetype-dev python3 xvfb \
             fonts-dejavu-core
+          if [ "$(uname -m)" = "x86_64" ]; then
+            sudo apt-get install -y --no-install-recommends nasm yasm
+          fi
 
       - name: Set up pinned vcpkg
         run: |
@@ -63,14 +78,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: vcpkg-binary-cache/linux
-          key: kotonoha-deps-v3-linux-x64-linux-dynamic-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
+          key: kotonoha-deps-v3-linux-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
 
       - name: Precompile Linux vcpkg dependencies on cache miss
         if: steps.linux-deps-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p vcpkg-binary-cache/linux
           export VCPKG_BINARY_SOURCES="clear;files,$GITHUB_WORKSPACE/vcpkg-binary-cache/linux,readwrite"
-          "$VCPKG_ROOT/vcpkg" install --triplet=x64-linux-dynamic --x-feature=sdl-vcpkg \
+          "$VCPKG_ROOT/vcpkg" install --triplet=${{ matrix.triplet }} --x-feature=sdl-vcpkg \
             "--overlay-ports=$GITHUB_WORKSPACE/vcpkg-overlays/ports"
 
       - name: Save Linux vcpkg dependency archives
@@ -78,7 +93,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: vcpkg-binary-cache/linux
-          key: kotonoha-deps-v3-linux-x64-linux-dynamic-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
+          key: kotonoha-deps-v3-linux-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/ports/**') }}
 
       - name: Run build metadata and isolation audits
         run: |
@@ -89,14 +104,14 @@ jobs:
           fi
           python3 tools/check_game_platform_isolation.py
 
-      - name: Configure School Days Linux (${{ env.SD_VARIANT }})
+      - name: Configure School Days Linux (${{ env.SD_VARIANT }} / ${{ matrix.arch }})
         run: |
           mkdir -p vcpkg-binary-cache/linux
           export VCPKG_BINARY_SOURCES="clear;files,$GITHUB_WORKSPACE/vcpkg-binary-cache/linux,readwrite"
           cmake -S . -B build-school-days-linux -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-            -DVCPKG_TARGET_TRIPLET=x64-linux-dynamic \
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
             "-DVCPKG_MANIFEST_FEATURES=sdl-vcpkg" \
             -DKOTONOHA_SDL_PROVIDER=VCPKG \
             -DVCPKG_OVERLAY_PORTS="$GITHUB_WORKSPACE/vcpkg-overlays/ports" \
@@ -129,7 +144,7 @@ jobs:
             SchoolDaysConfigMenuDisplayTest SchoolDaysOverlaySelectionTest \
             $extra_targets
 
-      - name: Audit ELF x86_64 architecture, RUNPATH, DT_NEEDED and ldd
+      - name: Audit ELF ${{ matrix.arch }} architecture, RUNPATH, DT_NEEDED and ldd
         run: |
           set -euo pipefail
           pkg=build-school-days-linux/outputs/SchoolDays
@@ -137,7 +152,7 @@ jobs:
           test -x "$exe"
           test -d "$pkg/libs"
           file "$exe" | tee "$RUNNER_TEMP/elf-file.txt"
-          grep -q 'ELF 64-bit LSB.*x86-64' "$RUNNER_TEMP/elf-file.txt"
+          grep -Eq '${{ matrix.file_regex }}' "$RUNNER_TEMP/elf-file.txt"
           readelf -d "$exe" | tee "$RUNNER_TEMP/elf-dynamic.txt"
           grep -Eq '(RPATH|RUNPATH).*\$ORIGIN/libs' "$RUNNER_TEMP/elf-dynamic.txt"
           if grep -Fq "$GITHUB_WORKSPACE" "$RUNNER_TEMP/elf-dynamic.txt" || \
@@ -194,7 +209,7 @@ jobs:
             --target "$work/run/SchoolDays" \
             --assets "$work/synth-assets" \
             --overlay "$work/synth-overlay"
-          file "$work/run/SchoolDays" | grep -q 'ELF 64-bit LSB.*x86-64'
+          file "$work/run/SchoolDays" | grep -Eq '${{ matrix.file_regex }}'
           ldd "$work/run/SchoolDays" | (! grep -q 'not found')
           test ! -d "$work/run/assets"
           SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$work/run/SchoolDays" --help >/dev/null
@@ -235,7 +250,7 @@ jobs:
             "$moved/SchoolDays" --help >/dev/null
           echo "Relocated Xvfb/Mesa Linux package checks passed"
 
-      - name: Package clean Linux x86_64 application
+      - name: Package clean Linux ${{ matrix.arch }} application
         run: |
           set -euo pipefail
           rm -rf package release
@@ -250,13 +265,13 @@ jobs:
             echo 'Unexpected commercial game data in clean package' >&2
             exit 1
           fi
-          zip_name="SchoolDaysHQ-Linux-${SD_VARIANT}-x86_64-clean.zip"
+          zip_name="SchoolDaysHQ-Linux-${SD_VARIANT}-${{ matrix.arch }}-clean.zip"
           (cd package && zip -qr --symlinks "../release/$zip_name" .)
           (cd release && sha256sum "$zip_name" > "$zip_name.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SchoolDaysHQ-Linux-${{ env.SD_VARIANT }}-x86_64-clean
+          name: SchoolDaysHQ-Linux-${{ env.SD_VARIANT }}-${{ matrix.arch }}-clean
           path: release/*
           if-no-files-found: error
           retention-days: 14

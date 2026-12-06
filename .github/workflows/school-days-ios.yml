@@ -45,8 +45,8 @@ jobs:
             vcpkg_dir: ios
             destination: generic/platform=iOS
     env:
-      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-ios-dist-'))) && 'DIST' || 'DEV' }}
-      SD_BUNDLE_ID: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-ios-dist-'))) && 'me.hirameki.kotonoha.schooldays.dist' || 'me.hirameki.kotonoha.schooldays' }}
+      SD_VARIANT: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (github.ref_name == 'hybrid' || endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-ios-dist-'))) && 'DIST' || 'DEV' }}
+      SD_BUNDLE_ID: ${{ (github.event_name == 'workflow_dispatch' && inputs.variant == 'DIST' || github.event_name == 'push' && (github.ref_name == 'hybrid' || endsWith(github.ref_name, '-dist') || startsWith(github.ref_name, 'build/school-days-ios-dist-'))) && 'me.hirameki.kotonoha.schooldays.dist' || 'me.hirameki.kotonoha.schooldays' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -116,6 +116,39 @@ jobs:
             FRAMEWORK_SEARCH_PATHS="\$(inherited) $GITHUB_WORKSPACE/lib/submodules/SDL/Xcode/SDL/build/Release-${{ matrix.sdk }}" \
             BUILD_DIR="$GITHUB_WORKSPACE/lib/submodules/SDL_ttf/Xcode/build" build
 
+      - name: Fetch optional private Discord Social SDK for iOS (never stored in public repo)
+        shell: bash
+        env:
+          DISCORD_IOS_SDK_REPO: ${{ secrets.DISCORD_IOS_SDK_REPO }}
+          DISCORD_IOS_SDK_TOKEN: ${{ secrets.DISCORD_IOS_SDK_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DISCORD_IOS_SDK_REPO:-}" ] || [ -z "${DISCORD_IOS_SDK_TOKEN:-}" ]; then
+            echo "Discord Social SDK private secrets not configured; building public-clean iOS without proprietary SDK."
+            exit 0
+          fi
+          sdk_dest="$RUNNER_TEMP/discord-ios-sdk"
+          rm -rf "$sdk_dest"
+          git clone --depth 1 --quiet "https://x-access-token:${DISCORD_IOS_SDK_TOKEN}@github.com/${DISCORD_IOS_SDK_REPO}.git" "$sdk_dest"
+          rm -rf "$sdk_dest/.git"
+          inc_file="$(find "$sdk_dest" -type f -name 'discordpp.h' | head -n 1 || true)"
+          if [ "${{ matrix.sdk }}" = "iphonesimulator" ]; then
+            slice_pat="*simulator*"
+          else
+            slice_pat="ios-arm64"
+          fi
+          fw_dir="$(find "$sdk_dest" -type d -name 'discord_partner_sdk.framework' -path "*/${slice_pat}/*" | head -n 1 || true)"
+          test -n "$inc_file" -a -f "$inc_file"
+          test -n "$fw_dir" -a -d "$fw_dir"
+          inc_dir="$(dirname "$inc_file")"
+          fw_parent="$(dirname "$fw_dir")"
+          {
+            echo "KOTONOHA_IOS_DISCORD_SDK_DIR=$sdk_dest"
+            echo "KOTONOHA_IOS_DISCORD_INC=$inc_dir"
+            echo "KOTONOHA_IOS_DISCORD_FW_PARENT=$fw_parent"
+          } >> "$GITHUB_ENV"
+          echo "Staged private Discord Social SDK for ${{ matrix.sdk }} into runner temp."
+
       - name: Build SchoolDays-iOS (${{ env.SD_VARIANT }} / ${{ matrix.sdk }})
         shell: bash
         run: |
@@ -127,6 +160,16 @@ jobs:
             extra_defs="KOTONOHA_DISTRIBUTION_BUILD=1"
             extra_swift="KOTONOHA_DISTRIBUTION_BUILD"
           fi
+          discord_args=()
+          if [ -n "${KOTONOHA_IOS_DISCORD_SDK_DIR:-}" ]; then
+            discord_args+=(
+              "KOTONOHA_IOS_DISCORD_SDK_DIR=${KOTONOHA_IOS_DISCORD_SDK_DIR}"
+              "KOTONOHA_IOS_DISCORD_DEFS=KOTONOHA_IOS_DISCORD_RPC=1"
+              "KOTONOHA_IOS_DISCORD_CFLAGS=-I${KOTONOHA_IOS_DISCORD_INC}"
+              "KOTONOHA_IOS_DISCORD_LDFLAGS=-F${KOTONOHA_IOS_DISCORD_FW_PARENT} -framework discord_partner_sdk"
+              "IPHONEOS_DEPLOYMENT_TARGET=15.1"
+            )
+          fi
           xcodebuild -project buildsystems/xcode/Kotonoha.xcodeproj \
             -target SchoolDays-iOS \
             -configuration Release \
@@ -137,6 +180,7 @@ jobs:
             KOTONOHA_SCHOOL_DAYS_IOS_BUNDLE_ID="$SD_BUNDLE_ID" \
             KOTONOHA_EXTRA_DEFS="${extra_defs}" \
             KOTONOHA_SCHOOL_DAYS_EXTRA_SWIFT_FLAGS="${extra_swift}" \
+            ${discord_args[@]+"${discord_args[@]}"} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
             build
@@ -151,7 +195,12 @@ jobs:
           test -f "$exe"
           test "$(lipo -archs "$exe")" = "arm64"
           vtool -show-build "$exe" | tee "$RUNNER_TEMP/ios-build-version.txt"
-          grep -Fq 'minos 15.0' "$RUNNER_TEMP/ios-build-version.txt"
+          if [ -n "${KOTONOHA_IOS_DISCORD_SDK_DIR:-}" ]; then
+            grep -Fq 'minos 15.1' "$RUNNER_TEMP/ios-build-version.txt"
+            test -f "$app/Frameworks/discord_partner_sdk.framework/discord_partner_sdk"
+          else
+            grep -Fq 'minos 15.0' "$RUNNER_TEMP/ios-build-version.txt"
+          fi
           bid=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
           test "$bid" = "$SD_BUNDLE_ID"
           test "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$app/Info.plist")" = "true"
