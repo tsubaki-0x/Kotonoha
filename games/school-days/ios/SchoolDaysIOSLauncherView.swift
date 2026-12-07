@@ -321,6 +321,7 @@ struct SchoolDaysIOSLauncherView: View {
                 homeScreen
             }
         }
+        .preferredColorScheme(.light)
     }
 
     private var homeScreen: some View {

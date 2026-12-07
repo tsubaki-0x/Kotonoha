@@ -1,3 +1,33 @@
+#include <winver.h>
+
 // CMake resolves the approved icon into the private build directory.
 // Resource ID 1 is used as the executable's primary shell icon.
 1 ICON "@SCHOOL_DAYS_WINDOWS_ICON_RESOURCE@"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,1,0
+ PRODUCTVERSION 1,0,1,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Kotonoha Port (tsubaki-0x)"
+            VALUE "FileDescription", "School Days HQ (Kotonoha Port)"
+            VALUE "FileVersion", "1.0.1"
+            VALUE "InternalName", "SchoolDays"
+            VALUE "OriginalFilename", "SchoolDays.exe"
+            VALUE "ProductName", "School Days HQ"
+            VALUE "ProductVersion", "1.0.1"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

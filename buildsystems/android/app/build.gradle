@@ -171,7 +171,11 @@ android {
     games.each { flavor, game ->
       create(flavor) {
         dimension 'game'
-        if (flavor == 'schoolDays') minSdk 30
+        if (flavor == 'schoolDays') {
+          minSdk 30
+          versionCode 1000100
+          versionName '1.0.1'
+        }
         buildConfigField 'boolean', 'HAS_DISCORD_RPC', (flavor == 'schoolDays' && discordAar != null).toString()
         buildConfigField 'boolean', 'SCHOOL_DAYS_EMBEDDED_ASSETS', (flavor == 'schoolDays' && schoolDaysEmbeddedAssets).toString()
         buildConfigField 'boolean', 'SCHOOL_DAYS_PROVISIONING', (flavor == 'schoolDays' && !schoolDaysProvisioningSource.isEmpty()).toString()

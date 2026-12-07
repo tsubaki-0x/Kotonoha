@@ -8,6 +8,17 @@ add_executable(SchoolDaysPresencePolicyTest SchoolDaysPresencePolicyTest.cpp)
 target_link_libraries(SchoolDaysPresencePolicyTest PRIVATE school_days)
 add_test(NAME SchoolDays.PresencePolicy COMMAND SchoolDaysPresencePolicyTest)
 
+add_executable(SchoolDaysLauncherThemeTest SchoolDaysLauncherThemeTest.cpp)
+target_include_directories(SchoolDaysLauncherThemeTest PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_link_libraries(SchoolDaysLauncherThemeTest PRIVATE KotonohaEngine)
+add_test(NAME SchoolDays.LauncherTheme COMMAND SchoolDaysLauncherThemeTest)
+if(WIN32)
+    set_tests_properties(SchoolDays.LauncherTheme PROPERTIES
+        ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:KotonohaEngine>")
+endif()
+
 add_executable(SchoolDaysEmbeddedAssetsTest SchoolDaysEmbeddedAssetsTest.cpp)
 target_link_libraries(SchoolDaysEmbeddedAssetsTest PRIVATE school_days)
 add_test(NAME SchoolDays.EmbeddedAssets COMMAND SchoolDaysEmbeddedAssetsTest

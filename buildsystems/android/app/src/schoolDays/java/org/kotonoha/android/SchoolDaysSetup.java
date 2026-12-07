@@ -386,14 +386,14 @@ public final class SchoolDaysSetup extends Activity {
     }
 
     private <T> void setSpinnerItems(Spinner spinner, T[] items) {
-        ArrayAdapter<T> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        ArrayAdapter<T> adapter = new ArrayAdapter<>(this, R.layout.sd_spinner_item, items);
+        adapter.setDropDownViewResource(R.layout.sd_spinner_dropdown_item);
         spinner.setAdapter(adapter);
     }
 
     private <T> void setSpinnerItems(Spinner spinner, List<T> items) {
-        ArrayAdapter<T> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        ArrayAdapter<T> adapter = new ArrayAdapter<>(this, R.layout.sd_spinner_item, items);
+        adapter.setDropDownViewResource(R.layout.sd_spinner_dropdown_item);
         spinner.setAdapter(adapter);
     }
 

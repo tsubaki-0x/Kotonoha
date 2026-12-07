@@ -43,9 +43,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<!-- Official Discord Social SDK OAuth2 + PKCE callback scheme for School Days HQ (App ID 1575710571171684434). -->
 	<key>CFBundleURLTypes</key>
 	<array>
