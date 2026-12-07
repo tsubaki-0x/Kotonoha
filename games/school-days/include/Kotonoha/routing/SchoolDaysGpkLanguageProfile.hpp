@@ -142,19 +142,35 @@ inline fs::path InstallationTranslationsDirectory(const fs::path &resources) {
   return resources / "translations";
 }
 
+inline fs::path ResolveSubdirectory(const fs::path &parent,
+                                    const std::string &name) {
+  const auto exact = parent / name;
+  if (CheckedDirectory(exact)) return exact;
+  if (!CheckedDirectory(parent)) return exact;
+  std::error_code ec;
+  const auto want = LowerAscii(name);
+  for (const auto &entry : fs::directory_iterator(parent, ec)) {
+    if (ec) break;
+    if (LowerAscii(entry.path().filename().string()) != want) continue;
+    const auto status = entry.symlink_status(ec);
+    if (!ec && fs::is_directory(status)) return entry.path();
+  }
+  return exact;
+}
+
 inline fs::path Translations(const std::string &settingsFile,
                              const fs::path &resourcesOverride = {}) {
   if (settingsFile.empty())
     throw std::invalid_argument("School Days translation requires settings path");
-  const auto userTranslations =
-      fs::path(settingsFile).parent_path() / "translations";
+  const auto settingsParent = fs::path(settingsFile).parent_path();
+  const auto userTranslations = ResolveSubdirectory(settingsParent, "translations");
   // Player-managed copies take precedence. Packaged Linux and macOS builds
   // keep translations beside the executable or .app bundle, outside writable
   // XDG/Application Support directories. iOS checks Documents/SchoolDaysHQ too.
   if (detail::CheckedDirectory(userTranslations)) return userTranslations;
 #if KOTONOHA_SCHOOL_DAYS_IOS
-  const auto iosRoot =
-      fs::path(settingsFile).parent_path() / "SchoolDaysHQ" / "translations";
+  const auto iosRoot = ResolveSubdirectory(
+      ResolveSubdirectory(settingsParent, "SchoolDaysHQ"), "translations");
   if (detail::CheckedDirectory(iosRoot)) return iosRoot;
 #endif
 #if defined(__APPLE__) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
@@ -162,7 +178,11 @@ inline fs::path Translations(const std::string &settingsFile,
                              ? Kotonoha::resourceDirectory()
                              : resourcesOverride;
   const auto packaged = InstallationTranslationsDirectory(resources);
-  if (!packaged.empty() && detail::CheckedDirectory(packaged)) return packaged;
+  if (!packaged.empty()) {
+    const auto resolvedPackaged =
+        ResolveSubdirectory(packaged.parent_path(), packaged.filename().string());
+    if (detail::CheckedDirectory(resolvedPackaged)) return resolvedPackaged;
+  }
 #else
   (void)resourcesOverride;
 #endif
@@ -173,7 +193,7 @@ inline fs::path Locate(const fs::path &root, const std::string &subfolder,
                        const std::string &name) {
   // Prefer the new organized layout, then an old flat Release/translations.
   // An unsafe primary path fails closed, never silently selects a flat pack.
-  const auto organized = root / subfolder;
+  const auto organized = ResolveSubdirectory(root, subfolder);
   if (auto file = ExactFile(organized, name)) return *file;
   if (auto file = ExactFile(root, name)) return *file;
   // Keep a deterministic *missing* preferred path. Launcher/main must reject
@@ -187,7 +207,8 @@ inline std::vector<fs::path> Discover(const fs::path &root,
                                      bool baseOnly) {
   std::map<std::string, fs::path> result;
   std::map<std::string, std::string> folded;
-  for (const auto &directory : {root / subfolder, root}) {
+  const auto organized = ResolveSubdirectory(root, subfolder);
+  for (const auto &directory : {organized, root}) {
     if (!CheckedDirectory(directory)) continue;
     std::error_code ec;
     const fs::directory_iterator iterator(directory, ec);

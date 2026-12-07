@@ -180,7 +180,7 @@ if [[ "${PLATFORM_NAME:-}" == iphoneos || "${PLATFORM_NAME:-}" == iphonesimulato
     python3 "${repo}/tools/generate_schooldays_ios_icons.py" \
       --source "${sd_icon_src}" \
       --out "${resources_destination}"
-    if [[ -n "${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE:-}" ]]; then
+    if [[ -n "${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE:-}" && "${KOTONOHA_EXTRA_DEFS:-}" == *KOTONOHA_DISTRIBUTION_BUILD* ]]; then
       [[ -d "${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE}" ]] || \
         fatal "School Days iOS provisioning source not found: ${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE}"
       prov_dest="${resources_destination}/school-days-provisioning"
@@ -191,8 +191,9 @@ if [[ "${PLATFORM_NAME:-}" == iphoneos || "${PLATFORM_NAME:-}" == iphonesimulato
           ditto "${KOTONOHA_SCHOOL_DAYS_PROVISIONING_SOURCE}/${sub}" "${prov_dest}/${sub}"
         fi
       done
-      # Never allow commercial retail Packs inside provisioning payload.
+      # Never allow commercial retail Packs, macOS junk, or legacy incompatible packs inside provisioning payload.
       rm -rf "${prov_dest}/Packs" "${prov_dest}/packs"
+      find "${prov_dest}" -type f \( -name '.DS_Store' -o -iname 'Script - chinese.GPK' \) -delete
       note "Staged private School Days DIST provisioning resources"
     fi
     # Optional official Discord Social SDK for iOS (private local build only).

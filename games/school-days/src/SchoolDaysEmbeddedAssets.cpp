@@ -57,7 +57,11 @@ fs::path privateSession() {
   char *raw = SDL_GetPrefPath("Kotonoha", "school-days-embedded-assets");
   if (!raw)
     throw std::runtime_error("Cannot locate private embedded asset storage");
+#if defined(_WIN32)
+  const fs::path parent = fs::u8path(raw);
+#else
   const fs::path parent(raw);
+#endif
   SDL_free(raw);
   const auto canonicalParent = fs::canonical(parent);
   std::random_device entropy;

@@ -136,21 +136,41 @@ final class SchoolDaysFolder {
         return archives.get(canonicalName.toLowerCase(Locale.ROOT));
     }
 
+    private static DocumentTree.Entry lookupEntry(Map<String, DocumentTree.Entry> entries,
+            String name, boolean wantDirectory) {
+        if (entries == null || name == null) return null;
+        DocumentTree.Entry exact = entries.get(name);
+        if (exact != null && exact.directory == wantDirectory) return exact;
+        String lower = name.toLowerCase(Locale.ROOT);
+        DocumentTree.Entry match = null;
+        for (Map.Entry<String, DocumentTree.Entry> item : entries.entrySet()) {
+            DocumentTree.Entry candidate = item.getValue();
+            if (candidate == null || candidate.directory != wantDirectory) continue;
+            if (!item.getKey().toLowerCase(Locale.ROOT).equals(lower)) continue;
+            if (match != null) return null;
+            match = candidate;
+        }
+        return match;
+    }
+
     private static Map<String, DocumentTree.Entry> directory(DocumentTree source, Uri tree,
             Map<String, DocumentTree.Entry> entries, String name) throws IOException {
-        DocumentTree.Entry entry = entries.get(name);
-        return entry != null && entry.directory ? source.children(tree, entry.uri)
+        DocumentTree.Entry entry = lookupEntry(entries, name, true);
+        return entry != null ? source.children(tree, entry.uri)
                 : Collections.emptyMap();
     }
 
     private static DocumentTree.Entry directoryEntry(Map<String, DocumentTree.Entry> entries, String name) {
-        DocumentTree.Entry entry = entries.get(name);
-        return entry != null && entry.directory ? entry : null;
+        return lookupEntry(entries, name, true);
+    }
+
+    private static DocumentTree.Entry fileEntry(Map<String, DocumentTree.Entry> entries, String name) {
+        DocumentTree.Entry entry = lookupEntry(entries, name, false);
+        return entry != null && !entry.empty ? entry : null;
     }
 
     private static boolean file(Map<String, DocumentTree.Entry> entries, String name) {
-        DocumentTree.Entry entry = entries.get(name);
-        return entry != null && !entry.directory && !entry.empty;
+        return fileEntry(entries, name) != null;
     }
 
     private static boolean safeSegment(String name) {
@@ -226,14 +246,22 @@ final class SchoolDaysFolder {
         }
     }
 
-    // Only the small resources whose consumers require physical files go in cache.
+    static File sessionBaseDir(Context context) {
+        File dir = context.getNoBackupFilesDir();
+        if (dir != null && (dir.isDirectory() || dir.mkdirs())) return dir;
+        return context.getCacheDir();
+    }
+
+    // Only the small resources whose consumers require physical files go into
+    // app-private non-cached storage (survives OS cache eviction during long sessions).
     // The native mount opens each retail/optional-LxH archive on demand via provider-issued URIs.
     File prepare(Context context, DocumentTree source, String selection, boolean effectiveLxh) throws IOException {
         if (!missing.isEmpty() || !supportsSelection(selection)) throw new IOException();
         boolean useGpk = isGpkSelection(selection);
         String locale = selectionLocale(selection);
         boolean stageLxh = effectiveLxh && supportsLxhForSelection(selection);
-        File session = Files.createTempDirectory(context.getCacheDir().toPath(), "sd-saf-").toFile();
+        File baseDir = sessionBaseDir(context);
+        File session = Files.createTempDirectory(baseDir.toPath(), "sd-saf-").toFile();
         try {
             JSONObject catalog = new JSONObject();
             for (String name : retailPackNames()) {
@@ -261,26 +289,29 @@ final class SchoolDaysFolder {
                 Files.createDirectories(scriptsDir.toPath());
                 String scriptName = gpkScriptFilename(locale);
                 if (scriptName != null) {
-                    source.copy(scripts.get(scriptName), new File(scriptsDir, scriptName));
+                    source.copy(fileEntry(scripts, scriptName), new File(scriptsDir, scriptName));
                 }
                 if (stageLxh) {
                     String lxhName = gpkLxhFilename(locale);
-                    if (file(scripts, lxhName)) {
-                        source.copy(scripts.get(lxhName), new File(scriptsDir, lxhName));
+                    DocumentTree.Entry lxhScript = fileEntry(scripts, lxhName);
+                    if (lxhScript != null) {
+                        source.copy(lxhScript, new File(scriptsDir, lxhName));
                     }
                 }
             } else {
                 File dictionaries = new File(session, "translations/jsons");
                 Files.createDirectories(dictionaries.toPath());
-                source.copy(jsons.get(locale + ".json"), new File(dictionaries, locale + ".json"));
-                if (stageLxh && file(jsons, locale + "-lxh.json")) {
-                    source.copy(jsons.get(locale + "-lxh.json"), new File(dictionaries, locale + "-lxh.json"));
+                source.copy(fileEntry(jsons, locale + ".json"), new File(dictionaries, locale + ".json"));
+                DocumentTree.Entry lxhJson = fileEntry(jsons, locale + "-lxh.json");
+                if (stageLxh && lxhJson != null) {
+                    source.copy(lxhJson, new File(dictionaries, locale + "-lxh.json"));
                 }
                 for (String sidecar : new String[]{
                         locale + "-reviewed-identities.json",
                         locale + "-lxh-reviewed-identities.json"}) {
-                    if (file(jsons, sidecar)) {
-                        source.copy(jsons.get(sidecar), new File(dictionaries, sidecar));
+                    DocumentTree.Entry sidecarEntry = fileEntry(jsons, sidecar);
+                    if (sidecarEntry != null) {
+                        source.copy(sidecarEntry, new File(dictionaries, sidecar));
                     }
                 }
             }
@@ -295,7 +326,10 @@ final class SchoolDaysFolder {
                 copyTree(source, treeUri, overlayDir, stagedOverlay, MAX_STAGED_OVERLAY_BYTES, 0);
             }
 
-            pruneStaleSessions(context.getCacheDir(), session);
+            pruneStaleSessions(baseDir, session);
+            if (!baseDir.equals(context.getCacheDir())) {
+                pruneStaleSessions(context.getCacheDir(), session);
+            }
             return session;
         } catch (IOException | RuntimeException | JSONException failure) {
             discard(session);
@@ -383,15 +417,15 @@ final class SchoolDaysFolder {
         retailPackCount = foundRetail;
         packCount = foundRetail + (hasLxhPack ? 1 : 0);
 
-        route = assets.get("school-days-hq.ktnroute");
-        if (!file(assets, "school-days-hq.ktnroute")) missing.add("game-assets/school-days-hq.ktnroute");
+        route = fileEntry(assets, "school-days-hq.ktnroute");
+        if (route == null) missing.add("game-assets/school-days-hq.ktnroute");
         if (packs.isEmpty()) {
             missing.add("Packs/");
         } else {
             missing.addAll(missingPacks(packs));
         }
 
-        stylesAss = file(assets, "styles.ass") ? assets.get("styles.ass") : null;
+        stylesAss = fileEntry(assets, "styles.ass");
         hasStylesAss = stylesAss != null;
 
         DocumentTree.Entry gameAssetsForced = directoryEntry(assets, "forced_subtitles");
@@ -444,7 +478,8 @@ final class SchoolDaysFolder {
             if (!file(art, name)) art = directory(source, tree, root, "assets");
             if (!file(art, name)) art = directory(source, tree, root, "launcher-art");
             if (file(art, name)) {
-                ImageDecoder.Source image = ImageDecoder.createSource(context.getContentResolver(), art.get(name).uri);
+                DocumentTree.Entry artEntry = fileEntry(art, name);
+                ImageDecoder.Source image = ImageDecoder.createSource(context.getContentResolver(), artEntry.uri);
                 artwork = ImageDecoder.decodeBitmap(image, (decoder, info, src) -> {
                     int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
                     int limit = Math.max(1, context.getResources().getDisplayMetrics().widthPixels);

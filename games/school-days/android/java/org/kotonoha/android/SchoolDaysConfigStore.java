@@ -400,6 +400,12 @@ final class SchoolDaysConfigStore {
                     if (!trimmed.isEmpty()) {
                         lines.addAll(Arrays.asList(trimmed.split("\n", -1)));
                     }
+                } else if (existing == null) {
+                    File backup = new File(file.getPath() + ".corrupt");
+                    try {
+                        Files.copy(file.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    } catch (IOException ignoredBackup) {
+                    }
                 }
             } catch (IOException ignored) {
             }
@@ -498,8 +504,10 @@ final class SchoolDaysConfigStore {
         lines.removeIf(line -> line != null && line.trim().startsWith(prefix));
     }
 
-    private static String[] extractConfigLine(String line) {
-        if (line == null || line.length() < 6 || line.charAt(0) != '[') return null;
+    private static String[] extractConfigLine(String rawLine) {
+        if (rawLine == null) return null;
+        String line = rawLine.endsWith("\r") ? rawLine.substring(0, rawLine.length() - 1) : rawLine;
+        if (line.length() < 6 || line.charAt(0) != '[') return null;
         int close = line.indexOf(']');
         if (close <= 1 || close + 3 >= line.length()) return null;
         if (line.charAt(close + 1) != '=' || line.charAt(close + 2) != '"'
@@ -541,18 +549,18 @@ final class SchoolDaysConfigStore {
                         if (out.size() > 1024 * 1024) return null;
                     }
                 }
-                return new String(out.toByteArray(), StandardCharsets.UTF_8);
+                return new String(out.toByteArray(), StandardCharsets.ISO_8859_1);
             } catch (DataFormatException e) {
                 return null;
             } finally {
                 inflater.end();
             }
         }
-        return new String(bytes, StandardCharsets.UTF_8);
+        return new String(bytes, StandardCharsets.ISO_8859_1);
     }
 
     private static byte[] encodeConfigDat(String logical) throws IOException {
-        byte[] raw = logical.getBytes(StandardCharsets.UTF_8);
+        byte[] raw = logical.getBytes(StandardCharsets.ISO_8859_1);
         Deflater deflater = new Deflater();
         try {
             deflater.setInput(raw);

@@ -543,6 +543,7 @@ android.applicationVariants.all { variant ->
     }
     if (provisionSchoolDays) {
       from(file(schoolDaysProvisioningSource)) {
+        includeEmptyDirs = false
         include provisioningFiles
         into 'school-days-provisioning'
       }

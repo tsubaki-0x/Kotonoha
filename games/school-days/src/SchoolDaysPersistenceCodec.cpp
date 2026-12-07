@@ -195,6 +195,9 @@ bool ParseFlgHNode(Reader *reader, SchoolDaysFlgH *out, std::string *error) {
     return false;
   if (count < 0)
     return Fail(error, "negative FlgH entry count");
+  const size_t remaining = reader->Size() - reader->Offset();
+  if (static_cast<size_t>(count) > remaining / 4u)
+    return Fail(error, "FlgH entry count exceeds remaining input bytes");
 
   out->entries.clear();
   out->entries.reserve(static_cast<size_t>(count));

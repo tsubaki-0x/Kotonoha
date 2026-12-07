@@ -282,7 +282,8 @@ final class SchoolDaysIOSConfigStore {
         }
     }
 
-    private static func extractConfigLine(_ line: String) -> (String, String)? {
+    private static func extractConfigLine(_ rawLine: String) -> (String, String)? {
+        let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : rawLine
         guard line.count >= 6, line.first == "[", line.last == "\"" else { return nil }
         guard let closeIdx = line.firstIndex(of: "]") else { return nil }
         let afterClose = line.index(after: closeIdx)
@@ -337,13 +338,16 @@ final class SchoolDaysIOSConfigStore {
                     if status != Z_OK { return false }
                 }
             }
-            return ok ? String(data: output, encoding: .utf8) : nil
+            return ok ? String(data: output, encoding: .isoLatin1) : nil
         }
-        return String(data: bytes, encoding: .utf8)
+        return String(data: bytes, encoding: .isoLatin1)
     }
 
     private static func encodeConfigDat(_ logical: String) throws -> Data {
-        let raw = Data(logical.utf8)
+        guard let raw = logical.data(using: .isoLatin1) else {
+            throw NSError(domain: "SchoolDaysIOSConfigStore", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "ISO-8859-1 encode failed"])
+        }
         var bound = compressBound(uLong(raw.count))
         var dest = Data(count: Int(bound))
         let result: Int32 = dest.withUnsafeMutableBytes { dstBuf in

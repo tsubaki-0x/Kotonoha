@@ -471,6 +471,10 @@ class Runtime final : public Kotonoha::Runtime {
   void applyConfig();
   void loadConfig();
   void cacheConfigState();
+  void tryPauseAllPlayers(bool pause) noexcept;
+  void restoreHandoffAfterExitCancel();
+  bool appInBackground = false;
+  Uint64 titleMoviePausedAtMs = 0;
   void playSound(Kotonoha::SchoolDaysSystemUi::UiSfxCue cue);
   void renderPanels(Kotonoha::RendererRef renderer);
   void renderStatus(Kotonoha::RendererRef renderer);
@@ -503,6 +507,9 @@ public:
                           std::string locale = "en", bool nativeGpk = false);
   std::string_view presenceDetails() const;
   void shutdown();
+  void pauseForBackground();
+  void resumeFromBackground();
+  void reassertRetailAudioGains();
   // SDL close/quit requests are routed through the retail EXIT confirmation.
   // Returns true when the native request was consumed by School Days.
   bool handleNativeQuitRequest();

@@ -211,6 +211,10 @@ jobs:
           cp LICENSE THIRD_PARTY_NOTICES.md package/licenses/
           cp assets/Anime4K/LICENSE-Anime4K.txt assets/ArtCNN/LICENSE-ArtCNN.txt package/licenses/
           ditto "$app" package/SchoolDays.app
+          mkdir -p package/SchoolDays.app/Contents/Resources/game-assets
+          cp games/school-days/game-assets/school-days-hq.ktnroute package/SchoolDays.app/Contents/Resources/game-assets/
+          cp games/school-days/game-assets/styles.ass package/SchoolDays.app/Contents/Resources/game-assets/
+          codesign --force --deep --sign - package/SchoolDays.app
           if find package -type f \( -iname '*.gpk' -o -iname '*.wmv' -o -iname '*.ors' \) | grep -q .; then
             echo 'Unexpected commercial game data in clean package' >&2
             exit 1

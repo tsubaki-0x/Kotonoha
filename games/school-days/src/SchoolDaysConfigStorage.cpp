@@ -1,4 +1,5 @@
 #include <Kotonoha/routing/SchoolDaysConfigStorage.hpp>
+#include <Kotonoha/routing/SchoolDaysAtomicFile.hpp>
 
 #include <zlib.h>
 
@@ -66,11 +67,16 @@ bool ReadWholeFile(const std::filesystem::path& path,
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) return Fail(error, "Config.DAT could not be opened for read");
     const auto end = file.tellg();
-    if (end < 0 || static_cast<uintmax_t>(end) >
-                       static_cast<uintmax_t>(std::numeric_limits<size_t>::max())) {
-        return Fail(error, "Config.DAT size is invalid");
+    constexpr uintmax_t kMaxRawConfigBytes = kMaxLogicalConfigBytes + 65536u;
+    if (end < 0 || static_cast<uintmax_t>(end) > kMaxRawConfigBytes) {
+        return Fail(error, "Config.DAT size is invalid or exceeds safety limit");
     }
-    bytes->resize(static_cast<size_t>(end));
+    try {
+        bytes->resize(static_cast<size_t>(end));
+    } catch (...) {
+        bytes->clear();
+        return Fail(error, "Config.DAT allocation failed");
+    }
     file.seekg(0, std::ios::beg);
     if (!bytes->empty() &&
         !file.read(reinterpret_cast<char*>(bytes->data()),
@@ -118,6 +124,8 @@ bool SchoolDaysConfigStorage::DecodeDocument(const std::vector<uint8_t>& bytes,
     }
 
     if (bytes.size() == 4u) return Fail(error, "DFLT Config.DAT has no zlib stream");
+    if (bytes.size() - 4u > static_cast<size_t>(std::numeric_limits<uInt>::max()))
+        return Fail(error, "DFLT Config.DAT exceeds zlib input limit");
     z_stream stream{};
     stream.next_in = const_cast<Bytef*>(
         reinterpret_cast<const Bytef*>(bytes.data() + 4u));
@@ -389,17 +397,9 @@ bool SchoolDaysConfigStorage::Flush(std::string* error) {
   if (!SerializeLogical(&logical, error) ||
       !EncodeDocument(logical, &encoded, error))
     return false;
-  Kotonoha::Filesystem::OutputFile file(path_,
-                                        std::ios::binary | std::ios::trunc);
-  if (!file)
-    return Fail(error, "Config.DAT could not be opened for write");
-  file.write(reinterpret_cast<const char *>(encoded.data()),
-             static_cast<std::streamsize>(encoded.size()));
-  if (!file)
-    return Fail(error, "Config.DAT write failed");
-  file.close();
-  if (!file)
-    return Fail(error, "Config.DAT close failed");
+  if (!SchoolDaysAtomicFile::Write(path_, encoded,
+                                   SchoolDaysAtomicFile::Fault::None, error))
+    return false;
   dirty_ = false;
   return true;
 }

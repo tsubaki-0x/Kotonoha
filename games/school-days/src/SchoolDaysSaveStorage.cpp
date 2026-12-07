@@ -213,7 +213,9 @@ bool SchoolDaysSaveStorage::WriteSaveFile(
   if (!ResolveRelative(plan.saveFilePath, &path, error))
     return false;
   // No lazy mkdir here: native writer relies on init-time SaveFolder creation.
-  return WriteFileTruncate(path, plan.saveFileBytes, error);
+  // Use atomic replace so a crash/kill mid-save never truncates an existing slot.
+  return SchoolDaysAtomicFile::Write(path, plan.saveFileBytes,
+                                     SchoolDaysAtomicFile::Fault::None, error);
 }
 
 bool SchoolDaysSaveStorage::WriteGlobalFlag(

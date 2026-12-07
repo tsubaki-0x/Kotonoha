@@ -4,6 +4,7 @@ import android.content.res.AssetManager;
 import android.os.Environment;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.FileAlreadyExistsException;
@@ -52,12 +53,20 @@ final class SchoolDaysProvisioning {
             }
             return;
         }
-        // Existing user files are authoritative, including edited translations.
-        if (Files.exists(target)) return;
+        // Existing non-empty user files are authoritative, including edited translations.
+        // Replace broken 0-byte leftovers from interrupted copies.
+        if (Files.exists(target)) {
+            if (Files.isDirectory(target) || Files.size(target) > 0) return;
+            Files.deleteIfExists(target);
+        }
+        ensureDirectory(target.getParent());
         Path temporary = Files.createTempFile(target.getParent(), ".sd-install-", ".tmp");
         try {
             try (InputStream input = assets.open(name)) {
                 Files.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING);
+            } catch (FileNotFoundException emptyDir) {
+                // Empty asset directory listed with 0 children; nothing to copy.
+                return;
             }
             if (Thread.currentThread().isInterrupted()) throw new IOException("Provisioning interrupted");
             try {

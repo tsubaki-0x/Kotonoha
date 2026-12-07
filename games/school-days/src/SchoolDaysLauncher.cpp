@@ -746,6 +746,10 @@ void Launcher::updateTitleMusic() {
       // Prepare paused, so a muted/zero-volume profile never leaks a short
       // audible burst between opening the stream and applying the gain.
       player->prepare(inMemory, kTitleMusicId, true, "BGM");
+      if (!player->isOpen()) {
+        titleMusic.reset();
+        return;
+      }
       titleMusic = std::move(player);
     } catch (const std::exception &error) {
       titleMusic.reset();
@@ -754,19 +758,31 @@ void Launcher::updateTitleMusic() {
                   "School Days launcher title BGM unavailable: %s", error.what());
     }
   }
-  if (!titleMusic) return;
+  if (!titleMusic || !titleMusic->isOpen()) {
+    titleMusic.reset();
+    return;
+  }
   try {
     // Decorative launcher audio belongs only to its ON/OFF preference.
     // Config.DAT Mute/BgmVolume and in-game master settings must not make a
     // visible "Launcher music: ON" control silently inaudible, or be changed
     // by that control. Use a comfortable fixed gain with a private mixer.
     constexpr float kLauncherMusicGain = 0.35f;
-    titleMusic->getChannel()->setVolume(kLauncherMusicGain);
+    if (auto channel = titleMusic->getChannel()) {
+      channel->setVolume(kLauncherMusicGain);
+    } else {
+      titleMusic.reset();
+      return;
+    }
     titleMusic->setPaused(false);
     titleMusic->update(*launcherRenderer());
     if (titleMusic->finished()) {
       LauncherMusicBytes inMemory(titleMusicBytes);
       titleMusic->prepare(inMemory, kTitleMusicId, true, "BGM");
+      if (!titleMusic->isOpen()) {
+        titleMusic.reset();
+        return;
+      }
     }
   } catch (const std::exception &error) {
     titleMusic.reset();
@@ -832,7 +848,11 @@ void Launcher::seedFirstRunDisplayIfPossible() {
 SDL_AppResult Launcher::iterate() {
   if (!isOpen()) {
     open();
+    windowTitleApplied = false;
+  }
+  if (isOpen() && !windowTitleApplied) {
     applyWindowTitle();
+    windowTitleApplied = true;
   }
   seedFirstRunDisplayIfPossible();
   updateTitleMusic();
@@ -849,8 +869,23 @@ void Launcher::setRetailConfigRoot(std::filesystem::path documentsRoot) {
   if (!retailStorage.Initialize(retailRoot, &error))
     throw std::runtime_error("School Days Config.DAT init: " + error);
   Kotonoha::SchoolDaysConfigStorage::LoadResult loaded;
-  if (!retailStorage.Load(&loaded, &error))
-    throw std::runtime_error("School Days Config.DAT load: " + error);
+  if (!retailStorage.Load(&loaded, &error)) {
+    std::error_code ec;
+    const auto cfgPath = retailStorage.Path();
+    if (fs::exists(cfgPath, ec) && !ec) {
+      auto backupPath = cfgPath;
+      backupPath += ".corrupt";
+      fs::rename(cfgPath, backupPath, ec);
+    }
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "School Days Config.DAT corrupt (%s); backed up and restored defaults",
+                error.c_str());
+    loaded = {};
+    error.clear();
+    (void)retailStorage.Initialize(retailRoot, &error);
+    (void)retailStorage.Load(&loaded, &error);
+    setStatus("Corrupt Config.DAT was backed up; default settings restored.", true);
+  }
   retailFileExisted = loaded.present;
   if (retailFileExisted) {
     std::error_code ec;
@@ -1051,27 +1086,32 @@ Launcher::resolveCurrentLxhState(bool *outTranslationReady,
   bool transReady = true;
   std::string transReason;
   const auto selected = language();
-  if (isGpkLanguage(selected)) {
-    const auto locale = gpkLocale(selected);
-    if (!getSettingsPath().empty()) {
-      const auto epilogue =
-          Kotonoha::SchoolDaysGpkLanguageProfile::LxhPath(getSettingsPath(),
-                                                          locale);
-      std::error_code ec;
-      if (!fs::is_regular_file(epilogue, ec) || ec) {
+  try {
+    if (isGpkLanguage(selected)) {
+      const auto locale = gpkLocale(selected);
+      if (!getSettingsPath().empty()) {
+        const auto epilogue =
+            Kotonoha::SchoolDaysGpkLanguageProfile::LxhPath(getSettingsPath(),
+                                                            locale);
+        std::error_code ec;
+        if (!fs::is_regular_file(epilogue, ec) || ec) {
+          transReady = false;
+          transReason = "missing " + epilogue.filename().string() +
+                        " in translations/scripts";
+        }
+      }
+    } else {
+      const auto &baseJson = currentSettings().translationPath;
+      const auto locale = Kotonoha::SchoolDaysTranslationGate::LocaleId(baseJson);
+      const auto lxh = lxhJsonPath();
+      if (lxh.empty() && locale != "es") {
         transReady = false;
-        transReason = "missing " + epilogue.filename().string() +
-                      " in translations/scripts";
+        transReason = "missing " + locale + "-lxh.json";
       }
     }
-  } else {
-    const auto &baseJson = currentSettings().translationPath;
-    const auto locale = Kotonoha::SchoolDaysTranslationGate::LocaleId(baseJson);
-    const auto lxh = lxhJsonPath();
-    if (lxh.empty() && locale != "es") {
-      transReady = false;
-      transReason = "missing " + locale + "-lxh.json";
-    }
+  } catch (const std::exception &error) {
+    transReady = false;
+    transReason = error.what();
   }
   if (outTranslationReady)
     *outTranslationReady = transReady;
@@ -1652,8 +1692,18 @@ void Launcher::drawGraphicsOptions() {
 #else
     for (int index = 0; index < SDL_GetNumRenderDrivers(); ++index) {
       const char *driver = SDL_GetRenderDriver(index);
-      if (driver && ImGui::Selectable(driver, draft.renderer == driver))
+      if (!driver) continue;
+#if defined(_WIN32)
+      if (!Kotonoha::SchoolDaysUpscalingPolicy::IsAllowedWindowsRenderer(driver))
+        continue;
+      if (ImGui::Selectable(
+              Kotonoha::SchoolDaysUpscalingPolicy::WindowsRendererLabel(driver),
+              draft.renderer == driver))
         Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(draft, driver);
+#else
+      if (ImGui::Selectable(driver, draft.renderer == driver))
+        Kotonoha::SchoolDaysUpscalingPolicy::SelectRenderer(draft, driver);
+#endif
     }
 #endif
     ImGui::EndCombo();
@@ -2388,15 +2438,29 @@ void Launcher::drawOptionsScreen() {
         ImGui::TextWrapped("%s", tr(Key::FilesRouteHint));
       }
       ImGui::SeparatorText(tr(Key::AdvancedOverlaySeparator));
-      ImGui::InputText(trId(Key::AdvancedOverlayFolder, "##sd").c_str(),
-                       &settings().assetOverlayPath);
+      auto syncOverlayName = [this](const std::string &value) {
+        settings().assetOverlayPath = value;
+        if (value.empty()) {
+          settings().assetOverlayName.clear();
+        } else {
+          std::error_code ec;
+          const auto p = fs::path(value).lexically_normal();
+          const auto name = p.filename().string();
+          settings().assetOverlayName = name.empty() ? p.parent_path().filename().string() : name;
+        }
+      };
+      if (ImGui::InputText(trId(Key::AdvancedOverlayFolder, "##sd").c_str(),
+                           &settings().assetOverlayPath))
+        syncOverlayName(settings().assetOverlayPath);
       if (ImGui::Button(trId(Key::AdvancedChooseOverlayBtn, "##sd").c_str()))
-        browseFolder(settings().assetOverlayPath, [this](const std::string &value) {
-          settings().assetOverlayPath = value;
+        browseFolder(settings().assetOverlayPath, [syncOverlayName](const std::string &value) {
+          syncOverlayName(value);
         });
       ImGui::SameLine();
-      if (ImGui::Button(trId(Key::AdvancedAutoOverlayBtn, "##sd").c_str()))
+      if (ImGui::Button(trId(Key::AdvancedAutoOverlayBtn, "##sd").c_str())) {
         settings().assetOverlayPath.clear();
+        settings().assetOverlayName.clear();
+      }
       if (ImGui::CollapsingHeader(
               trId(Key::AdvancedEngineSettings, "##sd-adv").c_str()))
         drawAdvanced();
@@ -2590,9 +2654,10 @@ bool Launcher::validate(std::string &error) {
         Kotonoha::SchoolDaysGpkLanguageProfile::LxhPath(getSettingsPath(), locale);
     Kotonoha::SchoolDaysGpkArchive epilogue;
     bool epilogueValid = epilogue.Open(lxhPath, &reason);
-    if (epilogueValid && epilogue.EntryCount() != 7) {
+    if (epilogueValid && epilogue.EntryCount() != 7 &&
+        epilogue.EntryCount() != 28) {
       epilogueValid = false;
-      reason = "LxH language GPK must contain exactly the seven extended ORS";
+      reason = "LxH language GPK must contain the seven extended ORS endings";
     }
     if (epilogueValid) {
       for (const auto ending : Kotonoha::SchoolDaysLxhContent::Endings) {
