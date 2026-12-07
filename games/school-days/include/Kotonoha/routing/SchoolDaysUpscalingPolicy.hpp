@@ -22,6 +22,11 @@ struct SchoolDaysUpscalingPolicy {
   inline static constexpr std::array<const char *, 3> LinuxRenderers{
       "", "opengl", "software"};
 
+  // Windows desktop supports OpenGL (for MPV/GLSL), Direct3D12, Direct3D11,
+  // and Software. Exclude experimental SDL3 GPU/Vulkan and legacy D3D9.
+  inline static constexpr std::array<const char *, 5> WindowsRenderers{
+      "", "opengl", "direct3d12", "direct3d11", "software"};
+
   static void MacDefaults(EngineSettings &settings) {
     settings.renderer = "metal";
     settings.renderScale = 0.75f;
@@ -62,6 +67,20 @@ struct SchoolDaysUpscalingPolicy {
     return renderer.c_str();
   }
 
+  static bool IsAllowedWindowsRenderer(const std::string &renderer) {
+    return std::find(WindowsRenderers.begin(), WindowsRenderers.end(),
+                     renderer) != WindowsRenderers.end();
+  }
+
+  static const char *WindowsRendererLabel(const std::string &renderer) {
+    if (renderer.empty()) return "Automatic";
+    if (renderer == "opengl") return "OpenGL";
+    if (renderer == "direct3d12") return "Direct3D 12";
+    if (renderer == "direct3d11") return "Direct3D 11";
+    if (renderer == "software") return "Software";
+    return renderer.c_str();
+  }
+
   static bool IsOpenGLRenderer(const std::string &renderer) {
     return renderer == "opengl" || renderer == "opengles2";
   }
@@ -82,6 +101,10 @@ struct SchoolDaysUpscalingPolicy {
   static void SelectRenderer(EngineSettings &settings,
                              std::string renderer) {
     settings.renderer = std::move(renderer);
+#if !defined(__APPLE__)
+    if (settings.renderer == "software")
+      settings.vsync = false;
+#endif
     if (IncompatibleMpvSelection(settings) ||
         IncompatibleMetalFXSelection(settings))
       settings.upscaling.backend = UpscaleBackend::Auto;

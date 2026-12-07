@@ -1075,7 +1075,7 @@ void Runtime::init(Kotonoha::Engine &owner) {
     engine->GetDebug().getSettings().showFPS = false;
     engine->GetDebug().getSettings().showNodeClock = false;
 #endif
-#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
+#if (defined(_WIN32) || defined(__linux__) || defined(SDL_PLATFORM_MACOS)) && !defined(__ANDROID__)
     // Only a fresh profile tracks the monitor's desktop resolution. A chosen
     // size is persisted in settings.json and must survive subsequent launches
     // even if the screen's current desktop mode has since changed.
@@ -1102,7 +1102,7 @@ void Runtime::init(Kotonoha::Engine &owner) {
       // beside SchoolDays.exe. Preserve that profile so a base/100% commercial
       // state directory remains self-contained; --documents still overrides it.
       if (const char *base = SDL_GetBasePath()) {
-        documents = std::filesystem::path(base);
+        documents = std::filesystem::u8path(base);
       } else {
         throw std::runtime_error(std::string("School Days base path: ") +
                                  SDL_GetError());
@@ -1296,6 +1296,10 @@ bool Runtime::startFrontendBgm(FrontendBgmOwner owner) {
     titleBgm = std::make_unique<Kotonoha::MediaPlayer>(engine->GetAudio());
     titleBgm->setBufferSeconds(SchoolDaysMediaCacheSeconds);
     titleBgm->open(*assets, assets->resolve(stem + "_loop.ogg"), true, "BGM");
+    if (!titleBgm->isOpen()) {
+      titleBgm.reset();
+      return false;
+    }
     return true;
   } catch (const std::exception &) {
     titleBgm.reset();
@@ -1848,14 +1852,23 @@ void Runtime::openTitle(bool startBgm) {
           titleMovie->setBufferSeconds(SchoolDaysMediaCacheSeconds);
           titleMovie->prepare(*assets, assets->resolve(background.asset), false,
                               "Movie");
-          titleMovieStartMs = SDL_GetTicks();
-          titleBackgroundHeight = 452.0f;
+          if (!titleMovie->isOpen()) {
+            titleMovie.reset();
+            titleMovieStartMs = 0;
+            titleMoviePausedAtMs = 0;
+            titleBackgroundHeight = 450.0f;
+          } else {
+            titleMovieStartMs = SDL_GetTicks();
+            titleMoviePausedAtMs = 0;
+            titleBackgroundHeight = 452.0f;
+          }
         } catch (const std::exception &movieError) {
           SDL_LogWarn(Kotonoha::LogUI,
                       "School Days Title EndBG movie failed; using BaseFile fallback: %s",
                       movieError.what());
           titleMovie.reset();
           titleMovieStartMs = 0;
+          titleMoviePausedAtMs = 0;
           titleBackgroundHeight = 450.0f;
         }
       }
@@ -1904,15 +1917,23 @@ bool Runtime::refreshReplayAvailability() {
     bool openable = false;
     std::string failure;
     if (!storage.ProbeSaveFile(slot, &openable, &failure)) {
-      setStatus(failure);
-      return false;
+      SDL_LogWarn(Kotonoha::LogUI,
+                  "Replay Data slot %d probe failed (treating as empty): %s",
+                  slot, failure.c_str());
+      metadata[static_cast<size_t>(slot)] = {};
+      systemUi.SetReplayPlayDataAvailable(slot, false);
+      continue;
     }
     Kotonoha_KtrfError error{};
     if (!Kotonoha::SchoolDaysSaveService::ReadSlotMetadata(
             profile, slot, openable, bridge.Session().Persistence(),
             &metadata[static_cast<size_t>(slot)], &error)) {
-      setStatus(error.message);
-      return false;
+      SDL_LogWarn(Kotonoha::LogUI,
+                  "Replay Data slot %d metadata failed (treating as empty): %s",
+                  slot, error.message);
+      metadata[static_cast<size_t>(slot)] = {};
+      systemUi.SetReplayPlayDataAvailable(slot, false);
+      continue;
     }
     systemUi.SetReplayPlayDataAvailable(
         slot, metadata[static_cast<size_t>(slot)].occupied);
@@ -2236,6 +2257,11 @@ bool Runtime::play(Kotonoha_orsEvent &event, const std::string &logical,
       player->setPlaybackRate(speed);
       player->open(*assets, assets->resolve(logical), channel != "Movie", channel);
     }
+    if (!player->isOpen()) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "School Days media failed to open: %s", logical.c_str());
+      return false;
+    }
     Playing item;
     item.player = std::move(player);
     // A sidecar .ass next to the video and fonts attached to the container
@@ -2393,6 +2419,8 @@ void Runtime::pollAbcActivity() {
         player->setPlaybackRate(speed);
         player->adoptPreparedInput(std::move(result.mediaInput),
                                     pending->second.channel);
+        if (!player->isOpen())
+          throw std::runtime_error("Prepared media stream failed to open");
         // Bound the render-thread handoff. Demux/codec setup happened on the
         // worker; prime only a short queue/frame here, then restore the
         // commercial two-second steady-state media cache.
@@ -2796,8 +2824,12 @@ void Runtime::renderAbcOverlays(Kotonoha::RendererRef renderer,
     const std::string &resource = group.paths[state];
     if (resource.empty()) continue;
     try {
-      (void)Kotonoha::RenderUpscaledTexture(
-          &renderer, &abcTexture(renderer, resource), nullptr, &area);
+      // backgroundComposite is upscaled as a single composed image in
+      // renderBackgroundWithAbc(); draw 1x ABC mouth/eye sprites directly to
+      // avoid double MPV/ArtCNN passes on every lip-flap frame.
+      if (!SDL_RenderTexture(&renderer, &abcTexture(renderer, resource),
+                             nullptr, &area))
+        throw std::runtime_error(SDL_GetError());
     } catch (const std::exception &error) {
       SDL_LogWarn(Kotonoha::LogUI, "School Days ABC render failed: %s",
                   error.what());
@@ -2903,9 +2935,9 @@ bool Runtime::renderBackgroundWithAbc(Kotonoha::RendererRef renderer,
     ++backgroundCompositeSerial;
   }
 
-  SDL_Texture &presented =
-      engine->GetUpscaler().process(*backgroundComposite, backgroundCompositeSerial);
-  if (!SDL_RenderTexture(&renderer, &presented, nullptr, &area))
+  if (!Kotonoha::RenderUpscaledTexture(
+          &renderer, backgroundComposite.get(), nullptr, &area,
+          backgroundCompositeSerial))
     throw std::runtime_error(SDL_GetError());
   return true;
 }
@@ -3503,7 +3535,7 @@ void Runtime::seek(Kotonoha_SceneTick target) {
   backAtSceneStart = false;
   abcActivityCache.clear();
   pendingSeek = target;
-  for (auto &item : playing) item.player->setPaused(true);
+  tryPauseAllPlayers(true);
 }
 
 bool Runtime::unresolvedChoice() const {
@@ -3594,15 +3626,29 @@ void Runtime::skipToNextChoice() {
 void Runtime::update() {
   const Uint64 now = SDL_GetTicks();
   const double rawDelta = (now - lastClock) / 1000.0;
-#if KOTONOHA_SCHOOL_DAYS_MOBILE
-  // Mobile OSes may stop scheduling native frames for seconds or minutes when
-  // backgrounded. Never advance the authored 24-tick narrative or jump over a
-  // timed SETSELECT simply because the device resumed from sleep.
+  // Clamp frame delta across ALL platforms (desktop window drag/UAC/sleep and
+  // mobile background suspension) so a single long frame never jumps past a
+  // timed SETSELECT choice or desyncs active A/V streams.
   const double delta = std::min(rawDelta, 0.10);
-#else
-  const double delta = rawDelta;
-#endif
   lastClock = now;
+  if (appInBackground) {
+    tryPauseAllPlayers(true);
+    if (titleBgm) {
+      try { titleBgm->setPaused(true); } catch (const std::exception &) { titleBgm.reset(); }
+    }
+    return;
+  }
+  if (engine) {
+    // Defensively keep retail Config.DAT audio banks at unity userVolume so
+    // engine-level applySettings calls (e.g. F11/Alt+Enter) never square gain.
+    auto &audio = engine->GetAudio();
+    for (const char *bank : {"BGM", "SE", "Voice"}) {
+      auto ch = audio.channel(bank);
+      if (ch && std::abs(ch->getUserVolume() - 1.0f) > 1e-4f) {
+        try { ch->setUserVolume(1.0f); } catch (const std::exception &) {}
+      }
+    }
+  }
   if (currentState == Kotonoha::GameState::Splash) {
     const auto active = GetActiveScenes();
     for (auto *scene : active) scene->update();
@@ -3672,14 +3718,21 @@ void Runtime::update() {
     (void)SDL_ShowCursor();
     cursorHidden = false;
   }
-  if (titleBgm)
-    titleBgm->setPaused(stopped && currentState != Kotonoha::GameState::Menu);
+  if (titleBgm) {
+    try {
+      titleBgm->setPaused(stopped && currentState != Kotonoha::GameState::Menu);
+    } catch (const std::exception &error) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,
+                  "School Days title BGM pause failed: %s", error.what());
+      titleBgm.reset();
+    }
+  }
   if (currentState != Kotonoha::GameState::Gameplay)
     return;
   using TransportPhase = Kotonoha::SchoolDaysTransportFade::Phase;
   if (transportFade.CurrentPhase() == TransportPhase::FadeOut ||
       transportFade.CurrentPhase() == TransportPhase::AwaitNavigation) {
-    for (auto &item : playing) item.player->setPaused(true);
+    tryPauseAllPlayers(true);
     return;
   }
   if (pendingBackCapture) {
@@ -3697,7 +3750,7 @@ void Runtime::update() {
         SDL_LogInfo(Kotonoha::LogUI,
                     "LxH countdown fade OUT at Next: %s tick=%u",
                     scene.sceneKey.c_str(), tick);
-      for (auto &item : playing) item.player->setPaused(true);
+      tryPauseAllPlayers(true);
       if (!lxhFade.ExitReady(now)) return;
       lxhFade.CountdownOpened(now);
       SDL_LogInfo(Kotonoha::LogUI,
@@ -3708,17 +3761,17 @@ void Runtime::update() {
     return;
   }
   if (lxhFade.ClockHeld()) {
-    for (auto &item : playing) item.player->setPaused(true);
+    tryPauseAllPlayers(true);
     return;
   }
   pollAbcActivity();
   if (pendingSeek) {
-    for (auto &item : playing) item.player->setPaused(true);
+    tryPauseAllPlayers(true);
     if (completePendingSeek()) {
       if (transportFade.CurrentPhase() == TransportPhase::AwaitReady)
         transportFade.Reveal(now);
       if (paused || modal())
-        for (auto &item : playing) item.player->setPaused(true);
+        tryPauseAllPlayers(true);
     }
     return;
   }
@@ -3735,16 +3788,16 @@ void Runtime::update() {
   warmOneFutureMedia();
   const bool halted = paused || stopped ||
                       (!temporaryPlaybackActive() && bridge.HasPendingHandoff());
-  for (auto &item : playing) item.player->setPaused(halted);
+  tryPauseAllPlayers(halted);
   if (halted) return;
   const double candidateElapsed = elapsed + delta * speed;
   auto candidateTick = static_cast<Kotonoha_SceneTick>(candidateElapsed * 24);
   bool clampedToChoice = false;
   // The original 0x431740/0x4250B0 lowers the effective narrative clock to
-  // 1x when SETSELECT is entered. Fast-forward must never jump beyond the
-  // authored choice start during a long frame: stop the accelerated clock
-  // exactly on that pending event, dispatch the prompt, then advance at 1x.
-  if (!choiceSpeedOverrideActive && speed > 1.0) {
+  // 1x when SETSELECT is entered. Never jump beyond a pending authored choice
+  // start during a long or accelerated frame: stop exactly on that pending
+  // event, dispatch the prompt, then advance at 1x.
+  if (!choiceSpeedOverrideActive) {
     for (auto *event = script.data; event != nullptr; event = event->next) {
       if (event->startTick > candidateTick) break;
       if (event->command == SetSELECT && !event->eventTouched &&
@@ -3775,10 +3828,13 @@ void Runtime::update() {
     SDL_LogInfo(Kotonoha::LogUI,
                 "LxH entrance fade OUT after original EndRoll: %s tick=%u",
                 scene.sceneKey.c_str(), tick);
-    for (auto &item : playing) item.player->setPaused(true);
+    tryPauseAllPlayers(true);
     return;
   }
-  if (waitForDueMedia(candidateTick)) return;
+  if (waitForDueMedia(candidateTick)) {
+    tryPauseAllPlayers(true);
+    return;
+  }
   // An authored choice boundary may have truncated the accelerated frame.
   // Match the exact timeline tick instead of using the discarded overshoot.
   elapsed = clampedToChoice ? static_cast<double>(candidateTick) / 24.0
@@ -3823,21 +3879,43 @@ void Runtime::renderMenu(Kotonoha::RendererRef renderer, float) {
   };
   if (titleMovie) {
     try {
+      const Uint64 nowMs = SDL_GetTicks();
+      if (modal() || appInBackground) {
+        if (titleMoviePausedAtMs == 0)
+          titleMoviePausedAtMs = nowMs;
+      } else if (titleMoviePausedAtMs != 0) {
+        titleMovieStartMs += (nowMs - titleMoviePausedAtMs);
+        titleMoviePausedAtMs = 0;
+      }
       const SDL_FRect movieArea = titleRect(
           {0.0f, titleLayout.yOffset * titleLayout.scale,
            800.0f * titleLayout.scale, 452.0f * titleLayout.scale});
-      const Uint64 elapsed = SDL_GetTicks() - titleMovieStartMs;
+      const Uint64 effectiveNow =
+          titleMoviePausedAtMs != 0 ? titleMoviePausedAtMs : nowMs;
+      const Uint64 elapsed = effectiveNow >= titleMovieStartMs
+                                 ? (effectiveNow - titleMovieStartMs)
+                                 : 0u;
       const Uint64 frame = Kotonoha::SchoolDaysTitleMovieClock::FrameIndex(elapsed);
       const double target =
           Kotonoha::SchoolDaysTitleMovieClock::TargetMilliseconds(frame) / 1000.0;
       titleMovie->update(renderer, target);
-      titleMovie->render(renderer, movieArea, nullptr, true);
+      if (!titleMovie->isOpen()) {
+        titleMovie.reset();
+        titleMovieStartMs = 0;
+        titleMoviePausedAtMs = 0;
+        titleBackgroundHeight = 450.0f;
+      } else {
+        const bool perTex = engine->GetUpscaler().supportsPerTexture();
+        titleMovie->render(renderer, movieArea,
+                           perTex ? &engine->GetUpscaler() : nullptr, perTex);
+      }
     } catch (const std::exception &movieError) {
       SDL_LogWarn(Kotonoha::LogUI,
                   "School Days Title EndBG movie decode failed; using BaseFile fallback: %s",
                   movieError.what());
       titleMovie.reset();
       titleMovieStartMs = 0;
+      titleMoviePausedAtMs = 0;
       titleBackgroundHeight = 450.0f;
     }
   }
@@ -3855,11 +3933,22 @@ void Runtime::renderMenu(Kotonoha::RendererRef renderer, float) {
     }
   }
   if (titleBgm) {
-    titleBgm->update(renderer);
-    if (titleBgm->finished()) {
-      const std::string &stem = frontendBgmStem();
-      if (!stem.empty())
-        titleBgm->open(*assets, assets->resolve(stem + "_loop.ogg"), true, "BGM");
+    try {
+      titleBgm->update(renderer);
+      if (!titleBgm->isOpen()) {
+        titleBgm.reset();
+      } else if (titleBgm->finished()) {
+        const std::string &stem = frontendBgmStem();
+        if (!stem.empty()) {
+          titleBgm->open(*assets, assets->resolve(stem + "_loop.ogg"), true, "BGM");
+          if (!titleBgm->isOpen())
+            titleBgm.reset();
+        }
+      }
+    } catch (const std::exception &bgmError) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,
+                  "School Days title BGM failed: %s", bgmError.what());
+      titleBgm.reset();
     }
   }
   // ExitView is a translucent confirmation over the title, so retain the
@@ -3922,7 +4011,9 @@ void Runtime::renderGameplay(Kotonoha::RendererRef renderer, float) {
       const bool incomingReady = adjacent != playing.end() && adjacent->player->hasVideoFrame();
       if (it->terminalFramePresented &&
           (adjacent == playing.end() || incomingReady)) {
-        if (it->movie && subtitles)
+        // Only close video subtitles if no adjacent incoming movie is already
+        // owning them on this same-tick WMV -> WMV handoff.
+        if (it->movie && subtitles && adjacent == playing.end())
           subtitles->closeVideoSubtitles();
         it = playing.erase(it);
         continue;
@@ -3935,7 +4026,9 @@ void Runtime::renderGameplay(Kotonoha::RendererRef renderer, float) {
         // Retail movies cover the authored 1280x720 canvas. Letterboxing a
         // slightly different WMV sample aspect exposes the previous scene at
         // the edges, including while the terminal movie frame is retained.
-        it->player->render(renderer, area, &engine->GetUpscaler(), true);
+        const bool perTex = engine->GetUpscaler().supportsPerTexture();
+        it->player->render(renderer, area,
+                           perTex ? &engine->GetUpscaler() : nullptr, perTex);
         if (hadVideoFrame) primaryReady = true;
         it->terminalFramePresented = true;
       } catch (const std::exception &error) {
@@ -3958,23 +4051,29 @@ void Runtime::renderGameplay(Kotonoha::RendererRef renderer, float) {
           state->second.MarkEof();
       }
       const bool hadVideoFrame = item.movie && item.player->hasVideoFrame();
+      const bool perTex = item.movie && engine->GetUpscaler().supportsPerTexture();
       item.player->render(renderer, area,
-                          item.movie ? &engine->GetUpscaler() : nullptr,
-                          item.movie);
+                          perTex ? &engine->GetUpscaler() : nullptr, perTex);
       if (hadVideoFrame) primaryReady = true;
-      if (!item.loop.empty() && item.player->finished()) {
+      if (!halted && !item.loop.empty() && item.player->finished()) {
         const auto channel = item.player->getChannel();
         if (item.preparedLoop) {
           item.player->adoptPreparedInput(
               std::move(item.preparedLoop),
               channel ? channel->getName() : "BGM");
-          item.player->setPaused(false);
+          if (item.player->isOpen())
+            item.player->setPaused(false);
         } else {
           item.player->open(*assets, assets->resolve(item.loop), true,
                             channel ? channel->getName() : "BGM");
         }
-        item.looping = true;
-        item.segmentStart = elapsed;
+        if (!item.player->isOpen()) {
+          // Stop retrying broken/unavailable audio streams at 60-120fps.
+          item.loop.clear();
+        } else {
+          item.looping = true;
+          item.segmentStart = elapsed;
+        }
       }
     } catch (const std::exception &error) { setStatus(error.what()); item.player->stop(); }
   }
@@ -4125,7 +4224,13 @@ void Runtime::renderScreen(Kotonoha::RendererRef renderer, float scale) {
     if (!systemUi.Render(&renderer, &failure)) {
       SDL_LogWarn(Kotonoha::LogUI, "School Days panel: %s", failure.c_str());
       systemUi.Close();
-      setStatus("School Days panel failed: " + failure);
+      if (!temporaryPlaybackActive() && bridge.HasPendingHandoff() &&
+          (handoffUiState == HandoffUiState::SaveFeel ||
+           handoffUiState == HandoffUiState::SaveLoad)) {
+        handoffUiState = HandoffUiState::Continuing;
+        continueHandoff();
+      }
+      setStatus("School Days panel failed: " + failure, true);
       return;
     }
     // The Display base+CHIP are rendered by the native CMAP presenter:
@@ -4233,16 +4338,19 @@ void Runtime::activateDesktopDisplayControl(int control) {
     for (const auto &mode : modes)
       desktopDisplayModes.push_back({mode.width, mode.height, mode.refreshRate});
     if (desktopDisplayModes.empty()) {
-      setStatus("No supported display modes on this device");
+      setStatus("No supported display modes on this device", true);
       return;
     }
     const int selected = std::max(0, SelectedAndroidMode(modes, draft));
     openPopup(DesktopDisplayPopup::Resolution, selected);
+#elif KOTONOHA_SCHOOL_DAYS_IOS
+    setStatus("iOS uses the native fullscreen display resolution", true);
+    return;
 #else
     const SDL_DisplayID display = DisplayIdForIndex(draft.display);
     desktopDisplayModes = Kotonoha::DisplayModeCatalog::Enumerate(display);
     if (desktopDisplayModes.empty()) {
-      setStatus("No supported resolutions for this monitor");
+      setStatus("No supported resolutions for this monitor", true);
       return;
     }
     int width = draft.width, height = draft.height;
@@ -4264,8 +4372,16 @@ void Runtime::activateDesktopDisplayControl(int control) {
 #endif
     break;
   }
-  case 5: draft.resizable = true; break;
-  case 6: draft.resizable = false; break;
+  case 5:
+#if !KOTONOHA_SCHOOL_DAYS_MOBILE
+    draft.resizable = true;
+#endif
+    break;
+  case 6:
+#if !KOTONOHA_SCHOOL_DAYS_MOBILE
+    draft.resizable = false;
+#endif
+    break;
   case 7: draft.vsync = true; break;
   case 8: draft.vsync = false; break;
   case 9: {
@@ -4385,23 +4501,11 @@ void Runtime::activateDesktopDisplayControl(int control) {
       if (deferRenderer && physicalSettingsPath.empty())
         throw std::runtime_error("Cannot persist renderer restart without settings path");
 #elif !KOTONOHA_SCHOOL_DAYS_MOBILE
-      if (draft.renderer != engine->GetSettings().renderer &&
-          Kotonoha::SchoolDaysUpscalingPolicy::IsOpenGLRenderer(draft.renderer)) {
-        // SDL renderers cannot be changed while the game is running. Save the
-        // complete OpenGL/MPV choice for the next launch without calling the
-        // engine's live applySettings (which explicitly rejects this switch).
-        if (physicalSettingsPath.empty())
-          throw std::runtime_error("Cannot persist renderer restart without settings path");
-        draft.validate();
-        std::string shaderError;
-        if (!SchoolDays::Launcher::persistShaderPaths(
-                physicalSettingsPath, draft.upscaling.shaderFiles, &shaderError))
-          throw std::runtime_error(shaderError);
-        draft.save(physicalSettingsPath);
-        desktopPendingRendererRestart = draft;
-        setStatus("Shader saved for OpenGL/MPV. Restart game to activate.");
-        break;
-      }
+      const bool deferRenderer =
+          draft.renderer != engine->GetSettings().renderer &&
+          Kotonoha::SchoolDaysUpscalingPolicy::IsOpenGLRenderer(draft.renderer);
+      if (deferRenderer && physicalSettingsPath.empty())
+        throw std::runtime_error("Cannot persist renderer restart without settings path");
 #else
       // Mobile builds always run on their native renderer (GLES2 on Android,
       // Metal on iOS) and fullscreen surface.
@@ -4429,10 +4533,11 @@ void Runtime::activateDesktopDisplayControl(int control) {
         throw std::runtime_error(std::string("Restore window: ") + SDL_GetError());
 #endif
       try {
-#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+#if !KOTONOHA_SCHOOL_DAYS_MOBILE
         if (deferRenderer) {
           // Keep resolution, window mode, VSync and other independent settings
-          // live while the selected renderer and its upscaling wait for restart.
+          // live while the selected renderer and its upscaling wait for restart
+          // (using Engine's pending-restart contract so ~Engine() never wipes it).
           const auto previous = engine->GetSettings();
           auto live = draft;
           live.renderer = previous.renderer;
@@ -4479,20 +4584,21 @@ void Runtime::activateDesktopDisplayControl(int control) {
       const bool shaderPathsSaved = physicalSettingsPath.empty() ||
           SchoolDays::Launcher::persistShaderPaths(
               physicalSettingsPath, draft.upscaling.shaderFiles, &shaderError);
-#if !defined(SDL_PLATFORM_MACOS) && !KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+#if KOTONOHA_SCHOOL_DAYS_MOBILE
       desktopPendingRendererRestart.reset();
 #endif
       resetDesktopDisplayDraft();
       if (shaderPathsSaved)
-#if defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
-        setStatus(deferRenderer ? "Renderer saved. Restart game to activate."
-                                : "Display Options applied and saved");
+#if !KOTONOHA_SCHOOL_DAYS_MOBILE
+        setStatus(deferRenderer ? "Renderer/shader saved. Restart game to activate."
+                                : "Display Options applied and saved",
+                  deferRenderer);
 #else
         setStatus("Display Options applied and saved");
 #endif
       else
         setStatus("Display applied but external GLSL path was not saved: " +
-                  shaderError);
+                  shaderError, true);
     } catch (const std::exception &error) {
       setStatus(std::string("Display Options APPLY failed: ") + error.what(), true);
     }
@@ -4988,24 +5094,34 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
       Kotonoha::SchoolDaysUpscalingPolicy::SelectMacBackend(selected, backend);
       if (selected.renderer == engine->GetSettings().renderer &&
           !engine->GetUpscaler().supports(backend)) {
-        setStatus("This upscaler is unavailable on the active renderer/device");
+        setStatus("This upscaler is unavailable on the active renderer/device", true);
         return;
       }
       desktopDisplayDraft = std::move(selected);
 #elif KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
+      if (backend == Kotonoha::UpscaleBackend::MetalFX) {
+        setStatus("MetalFX is only available on Apple platforms", true);
+        return;
+      }
       auto selected = desktopDisplayDraft;
       if (backend == Kotonoha::UpscaleBackend::MPV)
         selected.renderer = "opengl";
       selected.upscaling.backend = backend;
       if (selected.renderer == engine->GetSettings().renderer &&
           !engine->GetUpscaler().supports(backend)) {
-        setStatus("This upscaler is unavailable on the active renderer");
+        setStatus("This upscaler is unavailable on the active renderer", true);
         return;
       }
       desktopDisplayDraft = std::move(selected);
 #else
+      if (backend == Kotonoha::UpscaleBackend::MetalFX) {
+#if !defined(__APPLE__)
+        setStatus("MetalFX is only available on Apple platforms", true);
+        return;
+#endif
+      }
       if (!engine->GetUpscaler().supports(backend)) {
-        setStatus("This upscaler is unavailable on the active renderer");
+        setStatus("This upscaler is unavailable on the active renderer", true);
         return;
       }
       desktopDisplayDraft.upscaling.backend = backend;
@@ -5037,14 +5153,14 @@ bool Runtime::handleDesktopDisplayPanel(Kotonoha::EventRef event) {
         desktopDisplayDraft.renderer = "opengl";
 #endif
 #if KOTONOHA_SCHOOL_DAYS_IOS
-      setStatus("GLSL shaders are not supported on iOS Metal; use MetalFX or Linear");
+      setStatus("GLSL shaders are not supported on iOS Metal; use MetalFX or Linear", true);
       return;
 #endif
       desktopDisplayDraft.upscaling.backend = Kotonoha::UpscaleBackend::MPV;
       if (row.type == Custom::Row::Type::CustomFile) {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(row.shader, ec) || ec) {
-          setStatus("GLSL file is missing. Reopen the shader folder.");
+          setStatus("GLSL file is missing. Reopen the shader folder.", true);
           return;
         }
         desktopDisplayDraft.upscaling.factor = Custom::RecommendedFactor(
@@ -5851,9 +5967,9 @@ bool Runtime::onScreenEvent(Kotonoha::EventRef event) {
   if (displayPanelOpen() && desktopDisplayPopup != DesktopDisplayPopup::None &&
       handleDesktopDisplayPanel(event))
     return true;
-  if (transportFade.InputLocked()) return true;
-  if (exitTransition.InputLocked()) return true;
-  if (systemPanelTransition.InputLocked()) return true;
+  if (transportFade.InputLocked() && FrontendInputEvent(event.type)) return true;
+  if (exitTransition.InputLocked() && FrontendInputEvent(event.type)) return true;
+  if (systemPanelTransition.InputLocked() && FrontendInputEvent(event.type)) return true;
 #if KOTONOHA_SCHOOL_DAYS_MOBILE && !defined(KOTONOHA_DISTRIBUTION_BUILD)
   if (currentState == Kotonoha::GameState::Gameplay && !modal() &&
       !frontendTransition.Active(SDL_GetTicks()) &&
@@ -5933,7 +6049,7 @@ bool Runtime::onScreenEvent(Kotonoha::EventRef event) {
     if (systemUi.HandleEvent(&engine->GetRenderer(), &event, &output))
       handlePanel(output);
   } catch (const std::exception &error) {
-    setStatus(error.what());
+    setStatus(error.what(), true);
   }
   // SystemUi is modal while open. Pointer events outside the fitted artwork
   // clear native hover state but must not leak through to the title/gameplay.
@@ -5949,19 +6065,26 @@ bool Runtime::onEvent(Kotonoha::EventRef eventInput) {
       backlogModel.IsOpen());
 #endif
 #if KOTONOHA_SCHOOL_DAYS_MOBILE
-  if (event.type == SDL_EVENT_WILL_ENTER_BACKGROUND &&
-      configStorage.IsLoaded() && configStorage.IsDirty()) {
-    std::string configError;
-    if (!configStorage.Flush(&configError))
-      SDL_LogWarn(Kotonoha::LogUI,
-                  "School Days mobile background Config.DAT flush: %s",
-                  configError.c_str());
+  if (event.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+    pauseForBackground();
+  } else if (event.type == SDL_EVENT_DID_ENTER_FOREGROUND ||
+             event.type == SDL_EVENT_WILL_ENTER_FOREGROUND) {
+    resumeFromBackground();
   }
   // SDL maps mobile Back gesture/button to AC_BACK. Reuse all existing ESC
   // close/cancel routes rather than leaving touch-only players trapped.
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_AC_BACK)
     event.key.key = SDLK_ESCAPE;
 #endif
+  if (event.type == SDL_EVENT_RENDER_DEVICE_RESET ||
+      event.type == SDL_EVENT_RENDER_TARGETS_RESET) {
+    resetBackgroundComposition();
+    resetCarryFrame();
+    abcTextures.clear();
+    if (assets)
+      assets->clearCache();
+    return false;
+  }
   // The user's physical mouse movement reclaims the native cursor after the
   // upstream three-second idle hide, without synthetic MenuBar hover events.
   if (event.type == SDL_EVENT_MOUSE_MOTION ||
@@ -6002,10 +6125,14 @@ bool Runtime::onEvent(Kotonoha::EventRef eventInput) {
                                                                 event.key.mod);
     if (globalAccel ==
         Kotonoha::SchoolDaysInputPolicy::Accelerator::ToggleFullscreen) {
-      handleConfig(
-          {Kotonoha::SchoolDaysConfigMenuModel::ActionKind::RequestFull,
-           Kotonoha::SchoolDaysConfigMenuModel::Page::Def, -1, -1,
-           displayBackend.windowMode == 0 ? 0 : 1});
+      try {
+        handleConfig(
+            {Kotonoha::SchoolDaysConfigMenuModel::ActionKind::RequestFull,
+             Kotonoha::SchoolDaysConfigMenuModel::Page::Def, -1, -1,
+             displayBackend.windowMode == 0 ? 0 : 1});
+      } catch (const std::exception &error) {
+        setStatus(std::string("Fullscreen toggle failed: ") + error.what(), true);
+      }
       return true;
     }
     if (globalAccel ==
@@ -6117,7 +6244,11 @@ bool Runtime::onEvent(Kotonoha::EventRef eventInput) {
         return true;
       }
       playSound(Ui::UiSfxCue::Cancel);
-      if (systemUi.IsRouteMapOpen()) {
+      if (systemUi.IsExitOpen()) {
+        closePanels();
+        exitTransition.Cancel(SDL_GetTicks());
+        restoreHandoffAfterExitCancel();
+      } else if (systemUi.IsRouteMapOpen()) {
         const bool returningToSave = routeMapReturnSave.value_or(false);
         const int selection = routeMapReturnSelection;
         openSaveLoad(returningToSave, false);
@@ -6347,7 +6478,8 @@ bool Runtime::onEvent(Kotonoha::EventRef eventInput) {
         activateControl(4);
       return true;
     case Accel::ReturnToTitle:
-      activateControl(14);
+      if (!endMode)
+        activateControl(14);
       return true;
     case Accel::OpenLoad:
       if (!replay && !endMode)
@@ -6497,14 +6629,29 @@ void Runtime::updateMenuBar(Kotonoha::SchoolDaysMenuBarPresenter &presenter,
 
 void Runtime::applyEffectivePlaybackRate(double rate) {
   speed = rate;
-  for (auto &item : playing) item.player->setPlaybackRate(rate);
+  for (auto &item : playing) {
+    try {
+      item.player->setPlaybackRate(rate);
+    } catch (const std::exception &error) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,
+                  "School Days playback rate update failed: %s", error.what());
+      item.player->stop();
+    }
+  }
   if (!engine) return;
   // EXE 0x4433D0 compares effective rate >4.0; gain-based silencing keeps
   // FFmpeg/video decoding and the 24-fps logical clock alive. These four
   // channels are School Days' native story audio and authored video sound.
   const bool mute = Kotonoha::SchoolDaysPlaybackPolicy::SuppressesNarrativeAudioAtRate(rate);
-  for (const char *channel : {"BGM", "Voice", "SE", "Movie"})
-    engine->GetAudio().channel(channel)->setMuted(mute);
+  for (const char *channel : {"BGM", "Voice", "SE", "Movie"}) {
+    try {
+      engine->GetAudio().channel(channel)->setMuted(mute);
+    } catch (const std::exception &error) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,
+                  "School Days audio channel mute failed (%s): %s",
+                  channel, error.what());
+    }
+  }
 }
 
 void Runtime::setPlaybackSpeedIndex(int index) {
@@ -6970,7 +7117,7 @@ void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &ac
     // General WINDOW/FULL must also change the real Windows presentation.
     // Preserve the retail W/skin transition and use the same physical mode
     // state as Display Options; previously this was a no-op for the user.
-#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
+#if defined(_WIN32) && !defined(__ANDROID__)
     {
       auto settings = engine->GetSettings();
       const SDL_DisplayID display = DisplayIdForIndex(settings.display);
@@ -6992,19 +7139,18 @@ void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &ac
         if (!SDL_MaximizeWindow(&engine->GetWindow()))
           throw std::runtime_error(std::string("Maximize desktop window: ") +
                                    SDL_GetError());
-      } else if (action.value == 1 && videoDriver &&
-                 (SDL_strcmp(videoDriver, "x11") == 0 ||
-                  SDL_strcmp(videoDriver, "wayland") == 0)) {
-        (void)SDL_SetWindowBordered(&engine->GetWindow(), true);
       }
     }
-#elif defined(SDL_PLATFORM_MACOS)
+#elif defined(SDL_PLATFORM_MACOS) || KOTONOHA_SCHOOL_DAYS_LINUX_DESKTOP
     {
       auto settings = engine->GetSettings();
       settings.mode = action.value == 0 ? Kotonoha::WindowMode::Borderless
                                         : Kotonoha::WindowMode::Windowed;
       if (settings.mode != engine->GetSettings().mode)
         engine->applySettings(settings);
+      if (action.value == 1) {
+        (void)SDL_SetWindowBordered(&engine->GetWindow(), true);
+      }
       displayPanelSelectedResolution = -1;
     }
 #endif
@@ -7046,6 +7192,58 @@ void Runtime::handleConfig(const Kotonoha::SchoolDaysConfigMenuModel::Action &ac
   }
 }
 
+void Runtime::tryPauseAllPlayers(bool pause) noexcept {
+  for (auto &item : playing) {
+    if (!item.player) continue;
+    try {
+      item.player->setPaused(pause);
+    } catch (const std::exception &error) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,
+                  "School Days player pause failed: %s", error.what());
+      item.player->stop();
+    }
+  }
+}
+
+void Runtime::restoreHandoffAfterExitCancel() {
+  if (temporaryPlaybackActive() || !bridge.HasPendingHandoff())
+    return;
+  if (handoffUiState == HandoffUiState::SaveFeel) {
+    handoffUiState = HandoffUiState::Deferred;
+  } else if (handoffUiState == HandoffUiState::SaveLoad) {
+    openSaveLoad(true);
+  }
+}
+
+void Runtime::pauseForBackground() {
+  appInBackground = true;
+  tryPauseAllPlayers(true);
+  if (titleBgm) {
+    try { titleBgm->setPaused(true); } catch (const std::exception &) { titleBgm.reset(); }
+  }
+  for (auto &sound : sounds) {
+    if (!sound) continue;
+    try { sound->setPaused(true); } catch (const std::exception &) {}
+  }
+  if (configStorage.IsLoaded() && configStorage.IsDirty()) {
+    std::string configError;
+    if (!configStorage.Flush(&configError))
+      SDL_LogWarn(Kotonoha::LogUI,
+                  "School Days background Config.DAT flush: %s",
+                  configError.c_str());
+  }
+  flushGlobal();
+}
+
+void Runtime::resumeFromBackground() {
+  appInBackground = false;
+  lastClock = SDL_GetTicks();
+}
+
+void Runtime::reassertRetailAudioGains() {
+  applyConfig();
+}
+
 void Runtime::applyConfig() {
   if (!engine) return;
   auto settings = engine->GetSettings();
@@ -7057,11 +7255,16 @@ void Runtime::applyConfig() {
   // School Days owns BGM/SE/Voice through Config.DAT's retail dB curve.
   // Keep userVolume at unity so settings.json channelVolumes never square
   // the attenuation (e.g. 0.2985 * 0.2985 = 0.089 / -21 dB) or cap 10/10.
-  for (const char *bank : {"BGM", "SE", "Voice"})
-    audio.channel(bank)->setUserVolume(1.0f);
-  audio.channel("BGM")->setVolume(Policy::LinearGain(config, Policy::NativeAudioBank::Bgm));
-  audio.channel("SE")->setVolume(Policy::LinearGain(config, Policy::NativeAudioBank::Se));
-  audio.channel("Voice")->setVolume(Policy::LinearGain(config, Policy::NativeAudioBank::Voice));
+  try {
+    for (const char *bank : {"BGM", "SE", "Voice"})
+      audio.channel(bank)->setUserVolume(1.0f);
+    audio.channel("BGM")->setVolume(Policy::LinearGain(config, Policy::NativeAudioBank::Bgm));
+    audio.channel("SE")->setVolume(Policy::LinearGain(config, Policy::NativeAudioBank::Se));
+    audio.channel("Voice")->setVolume(Policy::LinearGain(config, Policy::NativeAudioBank::Voice));
+  } catch (const std::exception &error) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO,
+                "School Days audio gain update failed: %s", error.what());
+  }
 }
 
 void Runtime::loadConfig() {
@@ -7069,8 +7272,28 @@ void Runtime::loadConfig() {
   Kotonoha::SchoolDaysConfigStorage::LoadResult loaded;
   Check(configStorage.Initialize(documents, &failure), failure,
         "School Days Config.DAT initialization failed");
-  Check(configStorage.Load(&loaded, &failure), failure,
-        "School Days Config.DAT load failed");
+  if (!configStorage.Load(&loaded, &failure)) {
+    // Recover from a truncated/corrupted Config.DAT instead of permanently
+    // bricking startup: preserve a backup copy and fall back to defaults.
+    SDL_LogWarn(Kotonoha::LogUI,
+                "School Days Config.DAT load failed (%s); backing up and "
+                "restarting with defaults",
+                failure.c_str());
+    std::error_code ec;
+    const auto cfgPath = documents / "Config.DAT";
+    const auto bakPath = documents / "Config.DAT.corrupt.bak";
+    if (std::filesystem::exists(cfgPath, ec) && !ec) {
+      std::filesystem::remove(bakPath, ec);
+      ec.clear();
+      std::filesystem::rename(cfgPath, bakPath, ec);
+    }
+    failure.clear();
+    loaded = {};
+    Check(configStorage.Initialize(documents, &failure), failure,
+          "School Days Config.DAT fallback initialization failed");
+    Check(configStorage.Load(&loaded, &failure), failure,
+          "School Days Config.DAT fallback load failed");
+  }
   config = loaded.state;
 
   int outputWidth = 1280;
@@ -7134,7 +7357,7 @@ void Runtime::refreshDisplayProjection() {
 }
 
 float Runtime::narrativePresentationHeightScale() const {
-#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
+#if (defined(_WIN32) || defined(__linux__) || defined(SDL_PLATFORM_MACOS)) && !defined(__ANDROID__)
   // In the supplied 800x600 Standard screenshot, the 800x450 picture is
   // centered with 75px bars above and below; WIDE restores full height. Keep
   // the actual desktop fullscreen resolution unchanged and scale the complete
@@ -7389,6 +7612,7 @@ void Runtime::handlePanel(const Ui::Output &output) {
     } else {
       closePanels();
       exitTransition.Cancel(SDL_GetTicks());
+      restoreHandoffAfterExitCancel();
     }
     return;
   }
@@ -7693,12 +7917,12 @@ void Runtime::debugOverlayAssetChanged(const std::string &) {
   resetPreparedMedia();
 }
 
-// Share the scene clock between positions of the same authored scene. Position-
-// specific media and node events retain independent event clocks.
+// Return an empty clock key so Engine::activeEventSeconds() reads
+// runtime.debugNodeSeconds() (`elapsed`) directly. That keeps forced OP/ED ASS
+// subtitles synchronized with pause, Options/modals, 2x-32x acceleration,
+// rewind/seek, buffering, and Load/Replay identically to dialogue subtitles.
 std::string Runtime::nodeClockKey() const {
-  const std::string key = debugNode();
-  const auto dash = key.rfind('-');
-  return dash == std::string::npos ? key : key.substr(0, dash);
+  return {};
 }
 
 void Runtime::debugRestartScene() {

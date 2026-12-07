@@ -131,6 +131,10 @@ endif()
 # A private build may use an icon extracted from the player's own retail EXE.
 # Keep the existing fork artwork as the fallback for ordinary source builds.
 if(WIN32 AND NOT ANDROID)
+    if(MSVC)
+        target_sources(SchoolDays PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/windows/SchoolDays.manifest")
+    endif()
     set(KOTONOHA_SCHOOL_DAYS_WINDOWS_ICON_SOURCE "" CACHE FILEPATH
         "Private School Days Windows .ico override")
     if(KOTONOHA_SCHOOL_DAYS_WINDOWS_ICON_SOURCE)

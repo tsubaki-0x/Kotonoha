@@ -27,6 +27,7 @@ struct SchoolDaysIOSFolderReport {
     let stylesURL: URL?
     let forcedSubtitlesURL: URL?
     let overlayURL: URL?
+    let jsonFilesByLocale: [String: URL]
     let bannerImage: UIImage?
 
     static func gpkScriptFilename(for locale: String) -> String? {
@@ -84,6 +85,7 @@ struct SchoolDaysIOSFolderReport {
     }
 
     func translationJsonURL(for locale: String) -> URL? {
+        if let discovered = jsonFilesByLocale[locale] { return discovered }
         let organized = rootURL.appendingPathComponent("translations/jsons/\(locale).json")
         if FileManager.default.fileExists(atPath: organized.path) { return organized }
         let flat = rootURL.appendingPathComponent("translations/\(locale).json")
@@ -161,10 +163,20 @@ struct SchoolDaysIOSFolderReport {
         }
         let hasLxhPack = archives["lxh.gpk"] != nil
 
+        func findFile(_ entries: [String: URL], named target: String) -> URL? {
+            if let exact = entries[target], isNonEmptyFile(exact) { return exact }
+            let lower = target.lowercased()
+            var match: URL? = nil
+            for (name, url) in entries where name.lowercased() == lower && isNonEmptyFile(url) {
+                if match != nil { return nil }
+                match = url
+            }
+            return match
+        }
+
         let gameAssetsDir = findDir(rootEntries, named: "game-assets")
         let gameAssetsEntries = gameAssetsDir != nil ? childMap(gameAssetsDir!) : [:]
-        var routeURL = isNonEmptyFile(gameAssetsEntries["school-days-hq.ktnroute"])
-            ? gameAssetsEntries["school-days-hq.ktnroute"] : nil
+        var routeURL = findFile(gameAssetsEntries, named: "school-days-hq.ktnroute")
         if routeURL == nil,
            let bundled = Bundle.main.resourceURL?.appendingPathComponent("game-assets/school-days-hq.ktnroute"),
            isNonEmptyFile(bundled) {
@@ -172,8 +184,7 @@ struct SchoolDaysIOSFolderReport {
         }
         if routeURL == nil { missing.append("game-assets/school-days-hq.ktnroute") }
 
-        var stylesURL = isNonEmptyFile(gameAssetsEntries["styles.ass"])
-            ? gameAssetsEntries["styles.ass"] : nil
+        var stylesURL = findFile(gameAssetsEntries, named: "styles.ass")
         if stylesURL == nil,
            let bundled = Bundle.main.resourceURL?.appendingPathComponent("game-assets/styles.ass"),
            isNonEmptyFile(bundled) {
@@ -206,10 +217,13 @@ struct SchoolDaysIOSFolderReport {
         var incompleteJson: [String] = []
         var baseGpk: [String] = []
         var fullGpk: [String] = []
+        var jsonFilesByLocale: [String: URL] = [:]
 
         for locale in supportedLocales {
-            let hasBaseJ = isNonEmptyFile(jsons["\(locale).json"])
-            let hasLxhJ = isNonEmptyFile(jsons["\(locale)-lxh.json"])
+            let baseJsonURL = findFile(jsons, named: "\(locale).json")
+            let hasBaseJ = baseJsonURL != nil
+            let hasLxhJ = findFile(jsons, named: "\(locale)-lxh.json") != nil
+            if let baseJsonURL { jsonFilesByLocale[locale] = baseJsonURL }
             if hasBaseJ { baseJson.append(locale) }
             if hasBaseJ && hasLxhJ { fullJson.append(locale) }
             else if hasBaseJ || hasLxhJ { incompleteJson.append(locale) }
@@ -259,6 +273,7 @@ struct SchoolDaysIOSFolderReport {
             stylesURL: stylesURL,
             forcedSubtitlesURL: forcedSubtitlesURL,
             overlayURL: overlayURL,
+            jsonFilesByLocale: jsonFilesByLocale,
             bannerImage: banner
         )
     }
@@ -267,8 +282,12 @@ struct SchoolDaysIOSFolderReport {
 @MainActor
 final class SchoolDaysIOSBookmarkManager: NSObject, UIDocumentPickerDelegate {
     private static let bookmarkKey = "me.hirameki.kotonoha.schooldays.ios.folderBookmark.v1"
-    private var activeScopedURL: URL?
+    private nonisolated(unsafe) var activeScopedURL: URL?
     private var completion: ((URL?) -> Void)?
+
+    deinit {
+        activeScopedURL?.stopAccessingSecurityScopedResource()
+    }
 
     func restoreBookmarkedFolder() -> URL? {
         guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else {
@@ -284,8 +303,13 @@ final class SchoolDaysIOSBookmarkManager: NSObject, UIDocumentPickerDelegate {
             )
             if activeScopedURL != url {
                 activeScopedURL?.stopAccessingSecurityScopedResource()
-                _ = url.startAccessingSecurityScopedResource()
-                activeScopedURL = url
+                if url.startAccessingSecurityScopedResource() {
+                    activeScopedURL = url
+                } else {
+                    activeScopedURL = nil
+                    UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
+                    return nil
+                }
             }
             if stale, let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
                 UserDefaults.standard.set(fresh, forKey: Self.bookmarkKey)
@@ -318,8 +342,11 @@ final class SchoolDaysIOSBookmarkManager: NSObject, UIDocumentPickerDelegate {
             return
         }
         activeScopedURL?.stopAccessingSecurityScopedResource()
-        _ = url.startAccessingSecurityScopedResource()
-        activeScopedURL = url
+        if url.startAccessingSecurityScopedResource() {
+            activeScopedURL = url
+        } else {
+            activeScopedURL = nil
+        }
         if let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
             UserDefaults.standard.set(bookmark, forKey: Self.bookmarkKey)
         }

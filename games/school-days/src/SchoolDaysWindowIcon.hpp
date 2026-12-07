@@ -47,7 +47,7 @@ inline Kotonoha::SurfacePtr DecodeIconBytes(const std::vector<Uint8> &bytes) {
           (static_cast<std::uint32_t>(bytes[entry + 13]) << 8) |
           (static_cast<std::uint32_t>(bytes[entry + 14]) << 16) |
           (static_cast<std::uint32_t>(bytes[entry + 15]) << 24);
-      if (off + len > bytes.size() || len < 8)
+      if (len < 8 || off > bytes.size() || len > bytes.size() - off)
         continue;
       const int dim = w > h ? w : h;
       if (dim >= bestDim) {

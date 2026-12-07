@@ -152,6 +152,7 @@ private:
   std::string lastStatusNotice;
   Kotonoha::TexturePtr launcherArtwork;
   bool artworkAttempted = false;
+  bool windowTitleApplied = false;
   std::filesystem::path musicPreferenceFile;
   Kotonoha::SchoolDaysLauncherLocale::Language uiLanguage =
       Kotonoha::SchoolDaysLauncherLocale::Language::En;

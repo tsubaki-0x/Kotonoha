@@ -48,22 +48,17 @@ bool InflateExact(const uint8_t *input, size_t inputSize, uint32_t expectedSize,
                            " zlib stream is invalid or too large");
   }
 
-  try {
-    output->resize(static_cast<size_t>(expectedSize));
-  } catch (...) {
-    output->clear();
+  // Inflate in bounded chunks instead of pre-allocating untrusted expectedSize
+  // up front so malformed/corrupt GPK headers cannot trigger multi-GB OOM.
+  constexpr size_t kMaxInflateBytes = 512u * 1024u * 1024u;
+  if (static_cast<size_t>(expectedSize) > kMaxInflateBytes) {
     return Fail(error, std::string("School Days GPK ") + label +
-                           " output allocation failed");
+                           " declared size exceeds safety limit");
   }
 
-  uint8_t emptyOutput = 0u;
   z_stream stream{};
   stream.next_in = const_cast<Bytef *>(reinterpret_cast<const Bytef *>(input));
   stream.avail_in = static_cast<uInt>(inputSize);
-  stream.next_out = expectedSize == 0u
-                        ? reinterpret_cast<Bytef *>(&emptyOutput)
-                        : reinterpret_cast<Bytef *>(output->data());
-  stream.avail_out = expectedSize == 0u ? 1u : static_cast<uInt>(expectedSize);
 
   const int init = inflateInit(&stream);
   if (init != Z_OK) {
@@ -71,10 +66,47 @@ bool InflateExact(const uint8_t *input, size_t inputSize, uint32_t expectedSize,
     return Fail(error, std::string("School Days GPK ") + label +
                            " zlib initialization failed");
   }
-  const int result = inflate(&stream, Z_FINISH);
+
+  constexpr size_t kChunkBytes = 65536u;
+  std::vector<uint8_t> chunk(kChunkBytes);
+  try {
+    output->reserve(std::min<size_t>(static_cast<size_t>(expectedSize),
+                                     4u * 1024u * 1024u));
+  } catch (...) {
+    (void)inflateEnd(&stream);
+    output->clear();
+    return Fail(error, std::string("School Days GPK ") + label +
+                           " output allocation failed");
+  }
+
+  int result = Z_OK;
+  while (result == Z_OK) {
+    stream.next_out = reinterpret_cast<Bytef *>(chunk.data());
+    stream.avail_out = static_cast<uInt>(chunk.size());
+    result = inflate(&stream, Z_NO_FLUSH);
+    const size_t produced = chunk.size() - static_cast<size_t>(stream.avail_out);
+    if (produced > 0u) {
+      if (output->size() + produced > static_cast<size_t>(expectedSize)) {
+        (void)inflateEnd(&stream);
+        output->clear();
+        return Fail(error, std::string("School Days GPK ") + label +
+                               " zlib stream exceeds its declared size");
+      }
+      try {
+        output->insert(output->end(), chunk.begin(),
+                       chunk.begin() + static_cast<std::ptrdiff_t>(produced));
+      } catch (...) {
+        (void)inflateEnd(&stream);
+        output->clear();
+        return Fail(error, std::string("School Days GPK ") + label +
+                               " output allocation failed");
+      }
+    }
+  }
+
   const bool exact = result == Z_STREAM_END &&
                      stream.total_in == static_cast<uLong>(inputSize) &&
-                     stream.total_out == static_cast<uLong>(expectedSize);
+                     output->size() == static_cast<size_t>(expectedSize);
   const int endResult = inflateEnd(&stream);
   if (!exact || endResult != Z_OK) {
     output->clear();

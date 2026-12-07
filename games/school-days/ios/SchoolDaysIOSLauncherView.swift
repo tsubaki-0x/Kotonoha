@@ -63,7 +63,10 @@ final class SchoolDaysIOSLauncherState: ObservableObject {
         }
         let musicPref = defaults.object(forKey: Self.launcherMusicKey) == nil
             ? true : defaults.bool(forKey: Self.launcherMusicKey)
-        let loaded = configStore.load(launcherMusicDefault: musicPref)
+        var loaded = configStore.load(launcherMusicDefault: musicPref)
+        if loaded.upscaleBackend == SchoolDaysIOSConfigStore.upscaleMetalFX && !metalFXSupported {
+            loaded.upscaleBackend = SchoolDaysIOSConfigStore.upscaleAuto
+        }
         self.savedConfig = loaded
         self.draftConfig = loaded
         let savedLang = defaults.string(forKey: Self.langSelectionKey) ?? "gpk:en"
@@ -73,15 +76,22 @@ final class SchoolDaysIOSLauncherState: ObservableObject {
     }
 
     func bootstrap() {
+        refreshFolder()
         if SchoolDaysIOSProvisioning.enabled {
-            do {
-                try SchoolDaysIOSProvisioning.installMissingIfEnabled()
-            } catch {
-                statusMessage = error.localizedDescription
-                statusIsError = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try SchoolDaysIOSProvisioning.installMissingIfEnabled()
+                    DispatchQueue.main.async {
+                        self.refreshFolder()
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        self.statusMessage = error.localizedDescription
+                        self.statusIsError = true
+                    }
+                }
             }
         }
-        refreshFolder()
     }
 
     func setUILanguage(_ lang: SchoolDaysUILanguage) {
@@ -517,6 +527,16 @@ struct SchoolDaysIOSLauncherView: View {
                 Text("Linear").tag(SchoolDaysIOSConfigStore.upscaleLinear)
                 if state.metalFXSupported {
                     Text("MetalFX").tag(SchoolDaysIOSConfigStore.upscaleMetalFX)
+                }
+            }
+            .onChange(of: state.draftConfig.upscaleBackend) { newValue in
+                if newValue == SchoolDaysIOSConfigStore.upscaleMetalFX {
+                    if state.draftConfig.renderScale >= 1.0 {
+                        state.draftConfig.renderScale = 0.75
+                    }
+                    if state.draftConfig.upscaleFactor <= 1.0 {
+                        state.draftConfig.upscaleFactor = 1.5
+                    }
                 }
             }
             VStack(alignment: .leading) {

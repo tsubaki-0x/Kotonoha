@@ -148,6 +148,7 @@ public final class SchoolDaysSetup extends Activity {
     private int failedStage;
     private boolean privateReady;
     private boolean preparing;
+    private boolean resumed;
 
     private SchoolDaysFolder folder;
     private File session;
@@ -233,7 +234,7 @@ public final class SchoolDaysSetup extends Activity {
         draftConfig = savedConfig.copy();
 
         if (state != null && state.getString("session") != null) {
-            session = new File(getCacheDir(), state.getString("session"));
+            session = new File(SchoolDaysFolder.sessionBaseDir(this), state.getString("session"));
         }
 
         String versionText = getString(R.string.sd_info, BuildConfig.VERSION_NAME);
@@ -1012,12 +1013,15 @@ public final class SchoolDaysSetup extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (!optionsOpen) {
             savedConfig = configStore.load(getPreferences(MODE_PRIVATE).getBoolean("launcherMusic", true));
             draftConfig = savedConfig.copy();
             syncUiFromDraft();
         }
-        refresh();
+        if (!preparing) {
+            refresh();
+        }
         if (SchoolDaysProvisioning.enabled() && !Environment.isExternalStorageManager()
                 && !getPreferences(MODE_PRIVATE).getBoolean("provisioningPermissionExplained", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("provisioningPermissionExplained", true).apply();
@@ -1027,18 +1031,19 @@ public final class SchoolDaysSetup extends Activity {
 
     @Override
     protected void onPause() {
+        resumed = false;
         titleBgm.pause();
         super.onPause();
     }
 
     private void updateLauncherMusicState() {
         boolean enabled = optionsOpen ? draftConfig.launcherMusic : savedConfig.launcherMusic;
-        if (enabled) startLauncherMusicIfReady();
+        if (enabled && resumed) startLauncherMusicIfReady();
         else titleBgm.pause();
     }
 
     private void startLauncherMusicIfReady() {
-        if (preparing || isFinishing() || isDestroyed()) return;
+        if (!resumed || preparing || isFinishing() || isDestroyed()) return;
         SchoolDaysFolder current = folder;
         if (current == null) return;
         DocumentTree.Entry ini = current.archiveEntry("Ini.GPK");
@@ -1050,7 +1055,7 @@ public final class SchoolDaysSetup extends Activity {
             if (titleBgm.prepareFromSaf(this, iniUri, bgmUri)) {
                 runOnUiThread(() -> {
                     boolean stillEnabled = optionsOpen ? draftConfig.launcherMusic : savedConfig.launcherMusic;
-                    if (!preparing && !isFinishing() && !isDestroyed() && stillEnabled) {
+                    if (resumed && !preparing && !isFinishing() && !isDestroyed() && stillEnabled) {
                         titleBgm.start();
                     }
                 });
@@ -1098,13 +1103,7 @@ public final class SchoolDaysSetup extends Activity {
             try {
                 SchoolDaysProvisioning.install(getAssets());
             } catch (IOException | RuntimeException error) {
-                Log.w("SchoolDaysSetup", "Cannot prepare default download folder", error);
-                if (source.selected() == null && tree != null) {
-                    runOnUiThread(() -> {
-                        if (token == generation) notice.show(getText(R.string.sd_unreadable));
-                    });
-                    return;
-                }
+                Log.w("SchoolDaysSetup", "Cannot prepare default download folder (continuing scan)", error);
             }
             if (tree == null) {
                 boolean ready = SchoolDaysFolder.hasPrivateInstallation(getDataDir());

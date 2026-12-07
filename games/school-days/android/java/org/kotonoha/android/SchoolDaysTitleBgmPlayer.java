@@ -78,8 +78,9 @@ final class SchoolDaysTitleBgmPlayer {
                 stop();
             }
         }
+        MediaPlayer mp = null;
         try {
-            MediaPlayer mp = new MediaPlayer();
+            mp = new MediaPlayer();
             mp.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -91,6 +92,12 @@ final class SchoolDaysTitleBgmPlayer {
             mp.start();
             player = mp;
         } catch (IOException | RuntimeException ignored) {
+            if (mp != null && mp != player) {
+                try {
+                    mp.release();
+                } catch (RuntimeException ignoredRelease) {
+                }
+            }
             stop();
         }
     }

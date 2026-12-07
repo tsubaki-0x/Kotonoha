@@ -8,19 +8,20 @@
 #import <UIKit/UIKit.h>
 
 #include "SchoolDaysIOSBridge.h"
-#include "../src/SchoolDaysAssets.hpp"
 #include <Kotonoha/Filesystem/StoragePaths.hpp>
+#include <Kotonoha/SchoolDaysGpkArchive.hpp>
 #include <Kotonoha/core/SDL.hpp>
 #include <Kotonoha/events/InputActions.hpp>
 #include <Kotonoha/media/MediaDecoder.hpp>
-#include <Kotonoha/routing/SchoolDaysEndBackgroundResolver.hpp>
-#include <Kotonoha/routing/SchoolDaysTitleProfile.hpp>
 #include <SDL3/SDL.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -98,12 +99,26 @@ struct LauncherBgmPlayer {
   bool inBackground = false;
   id bgObserver = nil;
   id fgObserver = nil;
+  id interruptObserver = nil;
+  id routeObserver = nil;
+  id engineConfigObserver = nil;
 
   void ensureQueue() {
     if (!decodeQueue) {
       decodeQueue = dispatch_queue_create(
           "me.hirameki.kotonoha.schooldays.launcherbgm", DISPATCH_QUEUE_SERIAL);
     }
+  }
+
+  void resumePlaybackIfWanted() {
+    if (!wantsPlaying || inBackground || !engine || !node || !buffer)
+      return;
+    NSError *err = nil;
+    [[AVAudioSession sharedInstance] setActive:YES error:nil];
+    if (!engine.isRunning && ![engine startAndReturnError:&err])
+      return;
+    if (!node.isPlaying)
+      [node play];
   }
 
   void installLifecycleObservers() {
@@ -123,20 +138,52 @@ struct LauncherBgmPlayer {
                                   queue:[NSOperationQueue mainQueue]
                              usingBlock:^(NSNotification *) {
                                inBackground = false;
-                               if (wantsPlaying && engine && node && buffer) {
-                                 NSError *err = nil;
-                                 if (!engine.isRunning)
-                                   [engine startAndReturnError:&err];
-                                 if (!node.isPlaying)
-                                   [node play];
-                               }
+                               resumePlaybackIfWanted();
                              }];
+    interruptObserver = [nc
+        addObserverForName:AVAudioSessionInterruptionNotification
+                    object:[AVAudioSession sharedInstance]
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *note) {
+                  NSNumber *typeNum =
+                      note.userInfo[AVAudioSessionInterruptionTypeKey];
+                  if (typeNum.unsignedIntegerValue ==
+                      AVAudioSessionInterruptionTypeBegan) {
+                    if (node && node.isPlaying)
+                      [node pause];
+                  } else if (typeNum.unsignedIntegerValue ==
+                             AVAudioSessionInterruptionTypeEnded) {
+                    NSNumber *optNum =
+                        note.userInfo[AVAudioSessionInterruptionOptionKey];
+                    if (optNum.unsignedIntegerValue &
+                        AVAudioSessionInterruptionOptionShouldResume) {
+                      resumePlaybackIfWanted();
+                    }
+                  }
+                }];
+    routeObserver = [nc
+        addObserverForName:AVAudioSessionRouteChangeNotification
+                    object:[AVAudioSession sharedInstance]
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *note) {
+                  NSNumber *reasonNum =
+                      note.userInfo[AVAudioSessionRouteChangeReasonKey];
+                  if (reasonNum.unsignedIntegerValue ==
+                      AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
+                    if (node && node.isPlaying)
+                      [node pause];
+                  }
+                }];
   }
 
   void stopAndRelease() {
     ++generation;
     wantsPlaying = false;
     loadingRoot.clear();
+    if (engineConfigObserver) {
+      [[NSNotificationCenter defaultCenter] removeObserver:engineConfigObserver];
+      engineConfigObserver = nil;
+    }
     if (node) {
       [node stop];
       node = nil;
@@ -147,22 +194,90 @@ struct LauncherBgmPlayer {
     }
     buffer = nil;
     loadedRoot.clear();
+    if (decodeQueue) {
+      dispatch_sync(decodeQueue, ^{});
+    }
+  }
+
+  static std::filesystem::path findChildCI(const std::filesystem::path &dir,
+                                           const std::string &target,
+                                           bool wantDir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    auto lower = [](std::string s) {
+      std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+      });
+      return s;
+    };
+    const std::string want = lower(target);
+    for (const auto &entry : fs::directory_iterator(dir, ec)) {
+      if (ec) break;
+      if (lower(entry.path().filename().string()) != want) continue;
+      std::error_code stEc;
+      if (wantDir ? entry.is_directory(stEc) : entry.is_regular_file(stEc)) {
+        if (!stEc) return entry.path();
+      }
+    }
+    return {};
   }
 
   static AVAudioPCMBuffer *decodePcmBuffer(const std::string &root) {
     try {
-      SchoolDays::Assets assets{std::filesystem::path(root)};
-      Kotonoha::SchoolDaysEndBackgroundResolver::Profile profile;
-      std::string error;
-      if (!Kotonoha::SchoolDaysTitleProfile::Load(
-              assets.root().string(), &profile, &error))
+      namespace fs = std::filesystem;
+      const fs::path rootPath(root);
+      fs::path packsDir = findChildCI(rootPath, "Packs", true);
+      if (packsDir.empty())
+        packsDir = rootPath;
+      const fs::path iniGpk = findChildCI(packsDir, "Ini.GPK", false);
+      const fs::path bgmGpk = findChildCI(packsDir, "BGM.GPK", false);
+      if (iniGpk.empty() || bgmGpk.empty())
         return nil;
-      std::vector<Uint8> oggBytes;
-      try {
-        oggBytes = assets.read(assets.resolve(profile.titleBgmStem + "_loop.ogg"));
-      } catch (...) {
-        oggBytes = assets.read(assets.resolve(profile.titleBgmStem + ".ogg"));
-      }
+
+      // Read Ini.GPK and BGM.GPK via isolated local archive instances so the
+      // global gameplay VFS mount is never touched from this background queue.
+      Kotonoha::SchoolDaysGpkArchive iniArchive;
+      if (!iniArchive.Open(iniGpk))
+        return nil;
+      std::vector<uint8_t> iniBytes;
+      if (!iniArchive.Read("STARTSCRIPT.INI", &iniBytes))
+        return nil;
+      const std::string iniText(reinterpret_cast<const char *>(iniBytes.data()),
+                                iniBytes.size());
+      const std::string key = "[TitleBGM]=\"";
+      const size_t begin = iniText.find(key);
+      if (begin == std::string::npos)
+        return nil;
+      const size_t valBegin = begin + key.size();
+      const size_t valEnd = iniText.find('"', valBegin);
+      if (valEnd == std::string::npos || valEnd <= valBegin)
+        return nil;
+      std::string stem = iniText.substr(valBegin, valEnd - valBegin);
+      std::replace(stem.begin(), stem.end(), '\\', '/');
+      auto stripPrefixCI = [](std::string &s, const char *prefix) {
+        const size_t n = std::strlen(prefix);
+        if (s.size() >= n) {
+          bool eq = true;
+          for (size_t i = 0; i < n; ++i) {
+            if (std::tolower(static_cast<unsigned char>(s[i])) !=
+                std::tolower(static_cast<unsigned char>(prefix[i]))) {
+              eq = false;
+              break;
+            }
+          }
+          if (eq) s.erase(0, n);
+        }
+      };
+      stripPrefixCI(stem, "bgm/");
+
+      Kotonoha::SchoolDaysGpkArchive bgmArchive;
+      if (!bgmArchive.Open(bgmGpk))
+        return nil;
+      std::vector<uint8_t> oggBytes;
+      if (!bgmArchive.Read(stem + "_loop.ogg", &oggBytes) &&
+          !bgmArchive.Read(stem + ".ogg", &oggBytes))
+        return nil;
+
       Kotonoha::AudioClip clip;
       if (!Kotonoha::MediaDecoder::tryDecodeAudio(oggBytes, clip) ||
           clip.data.empty() || clip.spec.format != SDL_AUDIO_F32 ||
@@ -207,6 +322,10 @@ struct LauncherBgmPlayer {
   }
 
   void attachAndPlay(const std::string &root, AVAudioPCMBuffer *pcm) {
+    if (engineConfigObserver) {
+      [[NSNotificationCenter defaultCenter] removeObserver:engineConfigObserver];
+      engineConfigObserver = nil;
+    }
     if (node) {
       [node stop];
       node = nil;
@@ -229,13 +348,21 @@ struct LauncherBgmPlayer {
                   atTime:nil
                  options:AVAudioPlayerNodeBufferLoops
        completionHandler:nil];
-    if (wantsPlaying && !inBackground) {
-      NSError *err = nil;
-      if (!engine.isRunning && ![engine startAndReturnError:&err])
-        return;
-      if (!node.isPlaying)
-        [node play];
-    }
+    engineConfigObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:AVAudioEngineConfigurationChangeNotification
+                    object:engine
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *) {
+                  if (!engine || !node || !buffer)
+                    return;
+                  [node stop];
+                  [node scheduleBuffer:buffer
+                                atTime:nil
+                               options:AVAudioPlayerNodeBufferLoops
+                     completionHandler:nil];
+                  resumePlaybackIfWanted();
+                }];
+    resumePlaybackIfWanted();
   }
 
   void update(const std::string &root, bool enabled) {

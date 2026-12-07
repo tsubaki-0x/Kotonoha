@@ -74,12 +74,38 @@ std::filesystem::path ResolveLooseOriginal(const std::filesystem::path &root,
              ? std::filesystem::path{} : canonicalFile;
 }
 
+std::filesystem::path FindChildCaseInsensitive(const std::filesystem::path &dir,
+                                               const std::string &name,
+                                               bool wantDirectory) {
+  std::error_code ec;
+  const auto direct = dir / name;
+  if (wantDirectory ? std::filesystem::is_directory(direct, ec)
+                    : std::filesystem::is_regular_file(direct, ec)) {
+    if (!ec) return direct;
+  }
+  ec.clear();
+  for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (ec) break;
+    if (!Kotonoha::SchoolDaysAsciiCaseEqual(entry.path().filename().string(),
+                                            name))
+      continue;
+    std::error_code statusEc;
+    const bool matches = wantDirectory ? entry.is_directory(statusEc)
+                                       : entry.is_regular_file(statusEc);
+    if (!statusEc && matches) return entry.path();
+  }
+  return {};
+}
+
 // Keep the launcher and gameplay on the same external overlay. Never rewrite
 // the retail System.GPK, and always honor an explicitly selected directory.
 std::string SelectDisplayOptionsOverlay(const std::string &requested,
                                         bool allowAutomaticOverlay) {
   std::filesystem::path executableRoot;
-#if (defined(_WIN32) || defined(__linux__)) && !defined(__ANDROID__)
+#if defined(_WIN32) && !defined(__ANDROID__)
+  if (const char *base = SDL_GetBasePath(); base && *base)
+    executableRoot = std::filesystem::u8path(base);
+#elif defined(__linux__) && !defined(__ANDROID__)
   if (const char *base = SDL_GetBasePath(); base && *base)
     executableRoot = base;
 #elif defined(__APPLE__)
@@ -445,28 +471,26 @@ bool Assets::checkDirectory(const std::filesystem::path &root, std::string &info
     }
   }
   std::vector<std::filesystem::path> candidates = {root};
-  const auto resolvedPacks =
-      Kotonoha::ResolveSchoolDaysAssetPath(root.string().c_str(), "Packs");
-  if (resolvedPacks.present)
-    candidates.emplace_back(resolvedPacks.physical);
-  else
-    candidates.push_back(root / "Packs");
+  if (const auto packsDir = FindChildCaseInsensitive(root, "Packs", true);
+      !packsDir.empty())
+    candidates.push_back(packsDir);
   for (const auto &candidate : candidates) {
-    if (Kotonoha::ResolveSchoolDaysAssetPath(candidate.string().c_str(),
-                                             "BGM.GPK")
-            .present) {
+    bool hasAnyRetailGpk = false;
+    for (const auto &spec : Kotonoha::SchoolDaysRetailGpkSpecs()) {
+      if (!FindChildCaseInsensitive(candidate, spec.filename, false).empty()) {
+        hasAnyRetailGpk = true;
+        break;
+      }
+    }
+    if (hasAnyRetailGpk) {
       for (const auto &spec : Kotonoha::SchoolDaysRetailGpkSpecs())
-        if (!Kotonoha::ResolveSchoolDaysAssetPath(candidate.string().c_str(),
-                                                  spec.filename)
-                 .present) {
+        if (FindChildCaseInsensitive(candidate, spec.filename, false).empty()) {
           info = std::string("Incomplete retail pack set: missing ") +
                  spec.filename;
           return false;
         }
 #if !defined(KOTONOHA_SCHOOL_DAYS_RETAIL_ONLY)
-      if (Kotonoha::ResolveSchoolDaysAssetPath(candidate.string().c_str(),
-                                               "LxH.GPK")
-              .present)
+      if (!FindChildCaseInsensitive(candidate, "LxH.GPK", false).empty())
         info = "School Days HQ 29 original retail GPKs + optional LxH.GPK found";
       else
         info = "School Days HQ 29 original retail GPKs found (optional LxH.GPK not installed)";
