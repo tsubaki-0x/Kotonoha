@@ -63,15 +63,16 @@ final class SchoolDaysIOSLauncherState: ObservableObject {
         }
         let musicPref = defaults.object(forKey: Self.launcherMusicKey) == nil
             ? true : defaults.bool(forKey: Self.launcherMusicKey)
-        var loaded = configStore.load(launcherMusicDefault: musicPref)
-        if loaded.upscaleBackend == SchoolDaysIOSConfigStore.upscaleMetalFX && !metalFXSupported {
-            loaded.upscaleBackend = SchoolDaysIOSConfigStore.upscaleAuto
-        }
+        let loaded = configStore.load(launcherMusicDefault: musicPref)
         self.savedConfig = loaded
         self.draftConfig = loaded
         let savedLang = defaults.string(forKey: Self.langSelectionKey) ?? "gpk:en"
         self.savedLanguageSelection = savedLang
         self.draftLanguageSelection = savedLang
+        if self.savedConfig.upscaleBackend == SchoolDaysIOSConfigStore.upscaleMetalFX && !metalFXSupported {
+            self.savedConfig.upscaleBackend = SchoolDaysIOSConfigStore.upscaleAuto
+            self.draftConfig.upscaleBackend = SchoolDaysIOSConfigStore.upscaleAuto
+        }
         bootstrap()
     }
 
