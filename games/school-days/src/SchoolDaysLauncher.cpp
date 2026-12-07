@@ -29,6 +29,8 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
+#include "SchoolDaysLauncherTheme.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -655,28 +657,7 @@ void Launcher::drawLauncherLanguageSelector(const ImVec2 &position) {
   namespace UiLoc = Kotonoha::SchoolDaysLauncherLocale;
   using Key = UiLoc::Key;
   ImGui::SetCursorScreenPos(position);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 5.0f);
-  ImGui::PushStyleColor(ImGuiCol_FrameBg,
-                        ImVec4(0.055f, 0.19f, 0.33f, 0.96f));
-  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,
-                        ImVec4(0.13f, 0.35f, 0.54f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_FrameBgActive,
-                        ImVec4(0.10f, 0.28f, 0.47f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_Button,
-                        ImVec4(0.055f, 0.19f, 0.33f, 0.96f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                        ImVec4(0.13f, 0.35f, 0.54f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                        ImVec4(0.10f, 0.28f, 0.47f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_PopupBg,
-                        ImVec4(0.055f, 0.19f, 0.33f, 0.98f));
-  ImGui::PushStyleColor(ImGuiCol_Header,
-                        ImVec4(0.16f, 0.42f, 0.64f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_HeaderHovered,
-                        ImVec4(0.22f, 0.50f, 0.72f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_Text,
-                        ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+  const auto langTheme = LauncherTheme::pushLanguageSelectorDarkTheme();
 
   ImGui::SetNextItemWidth(236.0f);
   const char *preview = UiLoc::NativeName(uiLanguage);
@@ -700,8 +681,7 @@ void Launcher::drawLauncherLanguageSelector(const ImVec2 &position) {
     ImGui::TextWrapped("%s", tr(Key::LauncherLanguageTooltip));
     ImGui::EndTooltip();
   }
-  ImGui::PopStyleColor(10);
-  ImGui::PopStyleVar(2);
+  LauncherTheme::popTheme(langTheme);
 }
 
 void Launcher::updateTitleMusic() {
@@ -2310,38 +2290,7 @@ void Launcher::drawOptionsScreen() {
   ImGui::TextUnformatted(tr(Key::BannerSubtitle));
   ImGui::PopStyleColor();
 
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 2.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.11f, 0.16f, 0.22f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_TextDisabled,
-                         ImVec4(0.39f, 0.45f, 0.51f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_ChildBg,
-                         ImVec4(0.974f, 0.978f, 0.982f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_FrameBg,
-                         ImVec4(0.99f, 0.995f, 1.0f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,
-                         ImVec4(0.91f, 0.95f, 0.985f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_Button,
-                         ImVec4(0.91f, 0.93f, 0.95f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                         ImVec4(0.81f, 0.90f, 0.97f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                         ImVec4(0.72f, 0.84f, 0.96f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_Header,
-                         ImVec4(0.82f, 0.90f, 0.96f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_HeaderHovered,
-                         ImVec4(0.73f, 0.86f, 0.95f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_Tab,
-                         ImVec4(0.90f, 0.93f, 0.96f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_TabHovered,
-                         ImVec4(0.81f, 0.90f, 0.97f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_TabSelected,
-                         ImVec4(0.98f, 0.99f, 1.0f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_Border,
-                         ImVec4(0.76f, 0.79f, 0.83f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_SliderGrab,
-                         ImVec4(0.11f, 0.39f, 0.62f, 1.0f));
+  const auto optionsTheme = LauncherTheme::pushOptionsLightTheme();
 
   ImGui::SetCursorScreenPos({top.x + 22.0f, top.y + bannerHeight + 14.0f});
   ImGui::BeginChild("##school-days-options-body",
@@ -2500,8 +2449,7 @@ void Launcher::drawOptionsScreen() {
                        getStatus().c_str());
     ImGui::PopTextWrapPos();
   }
-  ImGui::PopStyleColor(15);
-  ImGui::PopStyleVar(3);
+  LauncherTheme::popTheme(optionsTheme);
 }
 
 bool Launcher::drawCustomContents() {

@@ -1,6 +1,8 @@
 #include "Game.iOS.xcconfig"
 
 SWIFT_VERSION = 5.0
+MARKETING_VERSION = 1.0.1
+CURRENT_PROJECT_VERSION = 1000100
 SWIFT_OBJC_BRIDGING_HEADER = $(KOTONOHA_ROOT)/games/school-days/ios/SchoolDaysIOSBridge.h
 CLANG_ENABLE_MODULES = YES
 // Optional official Discord Social SDK for iOS (local/private build only).

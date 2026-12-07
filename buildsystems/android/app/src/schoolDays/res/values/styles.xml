@@ -1,4 +1,19 @@
 <resources>
+    <style name="Theme.SchoolDays.Setup" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">#18517E</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#2E6F9E</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorOnSurface">#173752</item>
+        <item name="colorSurfaceVariant">#F1F6FA</item>
+        <item name="colorOnSurfaceVariant">#4B6B85</item>
+        <item name="colorOutline">#C2CBD4</item>
+        <item name="android:windowBackground">#F8F9FB</item>
+        <item name="android:textColorPrimary">#173752</item>
+        <item name="android:textColorSecondary">#4B6B85</item>
+        <item name="android:popupMenuStyle">@android:style/Widget.Material.Light.PopupMenu</item>
+    </style>
     <style name="SdText" parent="@android:style/Widget.TextView">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
@@ -60,5 +75,7 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:minHeight">48dp</item>
         <item name="android:layout_marginBottom">6dp</item>
+        <item name="android:popupBackground">#FFFFFF</item>
+        <item name="android:backgroundTint">#18517E</item>
     </style>
 </resources>
