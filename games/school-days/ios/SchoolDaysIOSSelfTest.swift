@@ -127,7 +127,22 @@ public final class SchoolDaysIOSSelfTestRunner: NSObject {
         try SchoolDaysIOSProvisioning.copyMissingTree(from: src, to: dst)
         try expect(try Data(contentsOf: jsonDst) == Data("{\"user_edit\":true}".utf8), "Provisioning overwrote user edit!")
         try expect(try Data(contentsOf: routeDst) == Data("ROUTE_ORIG".utf8), "Provisioning failed to restore missing file")
-        fputs("[SchoolDaysIOSSelfTest] PASS: Provisioning idempotency (copy-if-missing preserves user edits)\n", stdout)
+
+        // Verify safe hash-matched upgrade replaces untouched official v1.0.1 files
+        // while still preserving custom user edits.
+        let ptSrc = src.appendingPathComponent("translations/jsons/pt-BR.json")
+        let ptDst = dst.appendingPathComponent("translations/jsons/pt-BR.json")
+        try Data("{\"v\":\"1.0.2\"}".utf8).write(to: ptSrc)
+        try Data("{\"v\":\"1.0.1-official\"}".utf8).write(to: ptDst)
+        let oldOfficialHash = try SchoolDaysIOSProvisioning.sha256Hex(of: ptDst)
+        try SchoolDaysIOSProvisioning.copyMissingTree(
+            from: src,
+            to: dst,
+            supersededHashes: ["translations/jsons/pt-BR.json": [oldOfficialHash]]
+        )
+        try expect(try Data(contentsOf: ptDst) == Data("{\"v\":\"1.0.2\"}".utf8), "Provisioning failed to upgrade superseded official file")
+        try expect(try Data(contentsOf: jsonDst) == Data("{\"user_edit\":true}".utf8), "Provisioning overwrote user edit during upgrade!")
+        fputs("[SchoolDaysIOSSelfTest] PASS: Provisioning idempotency & hash-matched safe upgrade\n", stdout)
     }
 
     private static func testCaseInsensitiveFolderAndTranslations(in tmp: URL) throws {
