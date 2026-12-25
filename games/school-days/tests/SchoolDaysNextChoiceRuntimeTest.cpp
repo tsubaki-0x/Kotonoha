@@ -297,6 +297,19 @@ public:
   static bool PromptMeterOnly(const Runtime &runtime) {
     return runtime.menuBarProjection().meterOnly;
   }
+  static bool ReplayIndicator(const Runtime &runtime) {
+    return runtime.menuBarProjection().replayIndicator;
+  }
+  static bool PlayDataLatchArmed(const Runtime &runtime) {
+    return runtime.playDataPlayback &&
+           runtime.playDataPlayback->ChoiceReplayLatchArmed();
+  }
+  static void StartPlayDataFromSlot(Runtime &runtime, int slot) {
+    runtime.startPlayDataPlayback(slot);
+  }
+  static void AdvanceScene(Runtime &runtime) {
+    runtime.advance();
+  }
   static bool ChoiceFeelVisible(const Runtime &runtime) {
     return runtime.choiceFeelVisible;
   }
@@ -867,6 +880,116 @@ void TestSkipChoiceRandomSequences(const char *route, const fs::path &root) {
   std::cout << "SkipChoiceRandomSequences: 256 sequences x 12 steps, seed=0x5EEDBEEF PASS\n";
 }
 
+void TestPlayDataChoiceParityAndAutoPrecedence(const char *route,
+                                               const fs::path &root) {
+  const auto documents = root / "documents-playdata-choice-parity";
+  fs::create_directories(documents);
+  Put(root / "ini/FILMENGINE.INI",
+      "[UseEnglish]=\"1\"\n"
+      "[TextInput]=\"1\"\n"
+      "[FontData]=\"System/FONTDATA.DAT\"\n"
+      "[SaveFolder]=\"Save\"\n"
+      "[SaveFileName]=\"Save/SaveFile%d.DAT\"\n"
+      "[FlagFileName]=\"Save/GlobalFlag.DAT\"\n"
+      "[SaveConfig]=\"FILMEngine/SaveFile%d\"\n"
+      "[SeCancel]=\"Music/System/Cancel\"\n"
+      "[SeSelect]=\"Music/System/Select\"\n"
+      "[SeClick]=\"Music/System/Click\"\n"
+      "[SeUp]=\"Music/System/Up\"\n"
+      "[SeDown]=\"Music/System/Down\"\n"
+      "[SeView]=\"Music/System/View\"\n"
+      "[SeOpen]=\"Music/System/Open\"\n");
+
+  // Build an authentic SaveFile with tag4 recording option 0 at 00/00-00-A03.
+  {
+    Kotonoha::SchoolDaysKtrfSession source;
+    Kotonoha_KtrfError error{};
+    Require(source.Open(route, (root / "Script/English").string().c_str(), &error),
+            error.message);
+    Kotonoha::SchoolDaysKtrfScene scene;
+    Require(source.ResetNewGame(&scene, &error), error.message);
+    for (int i = 0; i < 8 && scene.sceneKey != "00/00-00-A03"; ++i) {
+      Kotonoha::SchoolDaysKtrfSession::StepResult step;
+      Require(source.Advance("ktrf:next", &step, &error) &&
+                  step.kind == Kotonoha::SchoolDaysKtrfSession::StepKind::Scene,
+              error.message);
+      scene = step.scene;
+    }
+    Require(scene.sceneKey == "00/00-00-A03",
+            "PlayData runtime test save did not reach A03");
+    int accepted = 0;
+    Require(source.CommitChoice(0, &accepted, &error) && accepted != 0,
+            error.message);
+    Require(source.Persistence().ReplaceCurrentScriptSnapshot(
+                scene.sceneKey, UINT32_C(0x3f800000), source.State(), &error),
+            error.message);
+    std::vector<uint8_t> saveBytes;
+    Require(source.Persistence().SerializeSaveLog(&saveBytes, &error),
+            error.message);
+    source.Close();
+    fs::create_directories(documents / "Save");
+    std::ofstream out(documents / "Save/SaveFile0.DAT",
+                      std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char *>(saveBytes.data()),
+              static_cast<std::streamsize>(saveBytes.size()));
+    Require(bool(out), "cannot write PlayData SaveFile0.DAT");
+  }
+
+  auto assets = std::make_shared<SchoolDays::Assets>(root);
+  using Access = SchoolDays::RuntimeChoiceTestAccess;
+
+  // Part 1: Automatic tag4 replay at endTick with AUTO ON and fast speed.
+  {
+    Application app(assets, route, documents);
+    Access::StartPlayDataFromSlot(app.runtime, 0);
+    Require(app.runtime.debugNode() == "00/00-00-A00" &&
+                Access::PlayDataLatchArmed(app.runtime) &&
+                Access::ReplayIndicator(app.runtime),
+            "PlayData did not start at A00 with replay latch/indicator armed");
+    for (int i = 0; i < 3; ++i) Access::AdvanceScene(app.runtime);
+    Require(app.runtime.debugNode() == "00/00-00-A03",
+            "PlayData runtime did not advance to A03");
+
+    Access::Auto(app.runtime, true);
+    Access::SetSpeed(app.runtime, 2); // 4x speed
+    Access::Seek(app.runtime, 48);    // SetSELECT startTick
+    Require(Access::Pending(app.runtime) && !Access::Committed(app.runtime),
+            "PlayData prematurely committed SetSELECT at startTick instead of endTick");
+    Require(!Access::ChoiceSpeedOverride(app.runtime),
+            "AUTO ON unexpectedly triggered retail 1x speed override at SetSELECT");
+    // Expire SetSELECT at endTick (72): tag4 (0) must win over AUTO and keep
+    // both ChoiceReplayLatchArmed and MenuBar replayIndicator ON, plus freeze
+    // post-choice menu for Feel meter parity.
+    Access::SetTick(app.runtime, 72);
+    Require(Access::Committed(app.runtime) && Access::Result(app.runtime) == 0 &&
+                Access::PlayDataLatchArmed(app.runtime) &&
+                Access::ReplayIndicator(app.runtime) &&
+                Access::ChoiceMenuFrozen(app.runtime),
+            "PlayData endTick did not auto-replay tag4=0 while keeping latch/indicator/Feel");
+  }
+
+  // Part 2: Manual player click before endTick disarms replay latch & indicator.
+  {
+    Application manualApp(assets, route, documents);
+    Access::StartPlayDataFromSlot(manualApp.runtime, 0);
+    for (int i = 0; i < 3; ++i) Access::AdvanceScene(manualApp.runtime);
+    Require(manualApp.runtime.debugNode() == "00/00-00-A03",
+            "manual PlayData runtime did not advance to A03");
+    Access::Seek(manualApp.runtime, 48);
+    Require(Access::Pending(manualApp.runtime) &&
+                Access::PlayDataLatchArmed(manualApp.runtime) &&
+                Access::ReplayIndicator(manualApp.runtime),
+            "manual PlayData SetSELECT did not open while armed");
+    Require(Access::Handle(manualApp.runtime, MouseMotion(640.0f, 540.0f)) &&
+                Access::Handle(manualApp.runtime, LeftDown(640.0f, 540.0f)) &&
+                Access::Committed(manualApp.runtime) &&
+                Access::Result(manualApp.runtime) == 1 &&
+                !Access::PlayDataLatchArmed(manualApp.runtime) &&
+                !Access::ReplayIndicator(manualApp.runtime),
+            "manual click in PlayData did not commit option 1 and disarm replay latch/indicator");
+  }
+}
+
 int RunBarrierCase(const char *name, void (*test)(const char*, const fs::path&),
                    const char *route, const fs::path &root) {
   try {
@@ -894,6 +1017,7 @@ int main(int argc, char **argv) {
     TestTurboStopsAtChoiceAndRestores(argv[1], temporary.path);
     TestTurboCannotCrossChoiceWithLongFrame(argv[1], temporary.path);
     TestTransportFadeBeforeSeek(argv[1], temporary.path);
+    TestPlayDataChoiceParityAndAutoPrecedence(argv[1], temporary.path);
     int failures = 0;
     failures += RunBarrierCase("T1 menu visible", TestSkipChoiceVisible, argv[1], temporary.path);
     failures += RunBarrierCase("T12 frozen post-choice menu",

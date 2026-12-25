@@ -52,13 +52,22 @@ bool SchoolDaysPlayDataSession::PrimeRecordedChoice(
     const auto savedIt = recordedChoices_.find(currentScene_.sceneKey);
     const bool present = savedIt != recordedChoices_.end();
     if (present) saved = savedIt->second;
-    // Native 0x4330F0 returns -1 when the tag4 key is absent. Any result other
-    // than -2 consumes host +0x98, after which normal selection processing
-    // records the accepted value into the temporary loaded SLog.
+    // Native FUN_00431740 checks Replay Data (+0x98) last at endTick (taking
+    // precedence even over AUTO +0x134) and calls FUN_00428a80 -> FUN_004330f0,
+    // which returns -1 when the tag4 key is absent.  Automatic replay at
+    // endTick keeps host +0x98 armed so every subsequent choice replays like a
+    // movie; only a manual player click disarms +0x98 via vtable +0x94(0).
     const int choice = present ? saved : -1;
     *promptResult = choice;
-    choiceReplayLatchArmed_ = false;
-    return UpdateChoice(true, promptResult, committed, error);
+    int accepted = 0;
+    if (!session_.CommitChoice(static_cast<int64_t>(choice), &accepted, error) ||
+        accepted == 0) {
+        return Fail(error, KOTONOHA_KTRF_ERROR_FORMAT,
+                    "School Days PlayData recorded choice was rejected by private routing");
+    }
+    choiceCommittedForScene_ = true;
+    *committed = true;
+    return true;
 }
 
 bool SchoolDaysPlayDataSession::ParseRecordedChoices(
@@ -145,13 +154,31 @@ bool SchoolDaysPlayDataSession::RestartFromRecordedChoiceOracle(
 
 bool SchoolDaysPlayDataSession::UpdateChoice(
     bool setSelectReached, int* promptResult, bool* committed,
-    Kotonoha_KtrfError* error) {
+    Kotonoha_KtrfError* error, bool manualSelection) {
     if (committed == nullptr || promptResult == nullptr) {
         return Fail(error, KOTONOHA_KTRF_ERROR_ARGUMENT,
                     "School Days PlayData choice output/result is null");
     }
     *committed = false;
     if (!setSelectReached || choiceCommittedForScene_) {
+        return true;
+    }
+
+    if (manualSelection) {
+        const int result = *promptResult;
+        if (result == -2) return true;
+        int accepted = 0;
+        if (!session_.CommitChoice(static_cast<int64_t>(result), &accepted,
+                                   error) ||
+            accepted == 0) {
+            return Fail(error, KOTONOHA_KTRF_ERROR_FORMAT,
+                        "School Days PlayData choice was rejected by private routing");
+        }
+        // Retail FUN_00431740 calls vtable +0x94(0) (FUN_0042bf10) when the
+        // player manually picks an option during SetSELECT while +0x98 is set.
+        choiceReplayLatchArmed_ = false;
+        choiceCommittedForScene_ = true;
+        *committed = true;
         return true;
     }
 
@@ -233,6 +260,16 @@ bool SchoolDaysPlayDataSession::AdvanceAfterSceneEnd(
 
     SchoolDaysKtrfSession::StepResult step;
     if (!session_.Advance("ktrf:next", &step, error)) return false;
+    if (step.kind == SchoolDaysKtrfSession::StepKind::BlockedChoice &&
+        !choiceCommittedForScene_) {
+        int promptResult = -1;
+        bool committed = false;
+        if (!UpdateChoice(true, &promptResult, &committed, error,
+                          /*manualSelection=*/false)) {
+            return false;
+        }
+        if (!session_.Advance("ktrf:next", &step, error)) return false;
+    }
     if (step.kind == SchoolDaysKtrfSession::StepKind::Terminal) {
         factory_.destroy(currentGameplay_, factory_.userdata);
         currentGameplay_ = nullptr;
