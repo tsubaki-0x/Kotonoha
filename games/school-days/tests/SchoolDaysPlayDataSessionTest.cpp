@@ -29,6 +29,9 @@ struct ChoiceSaveFixture {
     std::vector<uint8_t> bytes;
     std::string sceneKey;
     int64_t savedValue = -2;
+    int64_t alternateValue = -1;
+    std::string secondSceneKey;
+    int64_t secondSavedValue = -2;
 };
 
 struct AdvanceSaveFixture {
@@ -118,52 +121,82 @@ ChoiceSaveFixture BuildChoiceSave(const char* ktrfPath, const char* orsRoot,
     Kotonoha::SchoolDaysKtrfSession source;
     if (!source.Open(ktrfPath, orsRoot, error)) Fail(error->message);
 
-    // A03 is the first authenticated physical choice reached by the normal
-    // new-game path (A00 -> A01 -> A02 -> A03).  Pin this scene explicitly
-    // instead of taking the first entry from the document-wide choice table:
-    // choice-table order is not a reachability order and can select a later
-    // branch whose path itself crosses an unresolved choice.
-    constexpr uint32_t kChoiceNode = 3u;
-    constexpr int kRoute = 0;
-    constexpr int kScene = 3;
-    Kotonoha::SchoolDaysKtrfScene choiceScene;
-    if (!source.ResolveSceneNode(kChoiceNode, &choiceScene, error) ||
-        choiceScene.sceneKey != "00/00-00-A03" ||
-        !source.DebugActivateNode(kChoiceNode, error) ||
-        !source.State().WriteCoordinate(kRoute, kScene, error)) {
-        Fail(error->message);
-    }
+    // Walk the real new-game route from A00 through the first TWO physical
+    // choice nodes (A03 and the next choice reached along option 0), recording
+    // both into tag4 so this gate proves multi-choice retail movie-mode replay
+    // as well as manual-takeover disarming.
+    Kotonoha::SchoolDaysKtrfScene currentScene;
+    if (!source.ResetNewGame(&currentScene, error)) Fail(error->message);
 
-    auto* adapter = source.Adapter();
-    uint32_t choiceCount = 0u;
-    uint32_t choiceIndex = KOTONOHA_KTRF_NULL_INDEX;
-    Kotonoha_KtrfChoiceOption option{};
-    if (adapter == nullptr ||
-        !Kotonoha_KtrfRouterCurrentChoiceCount(&adapter->router, &choiceCount,
-                                               error) ||
-        choiceCount == 0u ||
-        !Kotonoha_KtrfRouterCurrentChoiceAt(&adapter->router, 0u, &choiceIndex,
-                                            error) ||
-        !Kotonoha_KtrfGetChoiceOption(adapter->document, choiceIndex, 0u,
-                                      &option, error) ||
-        option.value.kind != KOTONOHA_KTRF_SCALAR_INT64) {
-        source.Close();
-        Fail("authenticated A03 choice fixture is unavailable");
-    }
-
-    source.Persistence().ResetNewGame();
-    int accepted = 0;
-    if (!source.CommitChoice(option.value.as.int64_value, &accepted, error) ||
-        accepted == 0 ||
-        !source.Persistence().ReplaceCurrentScriptSnapshot(
-            choiceScene.sceneKey, UINT32_C(0x3f800000), source.State(), error)) {
-        Fail(error->message);
-    }
+    auto readFirstTwoChoiceOptions = [&](int64_t* firstOpt, int64_t* altOpt) {
+        auto* adapter = source.Adapter();
+        uint32_t choiceCount = 0u;
+        uint32_t choiceIndex = KOTONOHA_KTRF_NULL_INDEX;
+        Kotonoha_KtrfChoiceOption opt0{};
+        if (adapter == nullptr ||
+            !Kotonoha_KtrfRouterCurrentChoiceCount(&adapter->router,
+                                                   &choiceCount, error) ||
+            choiceCount == 0u ||
+            !Kotonoha_KtrfRouterCurrentChoiceAt(&adapter->router, 0u,
+                                                &choiceIndex, error) ||
+            !Kotonoha_KtrfGetChoiceOption(adapter->document, choiceIndex, 0u,
+                                          &opt0, error) ||
+            opt0.value.kind != KOTONOHA_KTRF_SCALAR_INT64) {
+            source.Close();
+            Fail("authenticated choice option 0 is unavailable");
+        }
+        *firstOpt = opt0.value.as.int64_value;
+        *altOpt = -1;
+        Kotonoha_KtrfChoiceOption opt1{};
+        if (Kotonoha_KtrfGetChoiceOption(adapter->document, choiceIndex, 1u,
+                                         &opt1, error) &&
+            opt1.value.kind == KOTONOHA_KTRF_SCALAR_INT64 &&
+            opt1.value.as.int64_value != *firstOpt) {
+            *altOpt = opt1.value.as.int64_value;
+        }
+    };
 
     ChoiceSaveFixture fixture;
-    fixture.sceneKey = choiceScene.sceneKey;
-    fixture.savedValue = option.value.as.int64_value;
-    if (!source.Persistence().SerializeSaveLog(&fixture.bytes, error)) {
+    int choicesRecorded = 0;
+    for (int guard = 0; guard < 128 && choicesRecorded < 2; ++guard) {
+        Kotonoha::SchoolDaysKtrfSession::StepResult step;
+        if (!source.Advance("ktrf:next", &step, error)) Fail(error->message);
+        if (step.kind == Kotonoha::SchoolDaysKtrfSession::StepKind::Scene) {
+            currentScene = step.scene;
+            continue;
+        }
+        if (step.kind ==
+            Kotonoha::SchoolDaysKtrfSession::StepKind::BlockedChoice) {
+            int64_t picked = -2;
+            int64_t alt = -1;
+            readFirstTwoChoiceOptions(&picked, &alt);
+            int accepted = 0;
+            if (!source.CommitChoice(picked, &accepted, error) ||
+                accepted == 0) {
+                Fail(error->message);
+            }
+            if (choicesRecorded == 0) {
+                Check(currentScene.sceneKey == "00/00-00-A03",
+                      "first new-game physical choice drifted from 00/00-00-A03");
+                fixture.sceneKey = currentScene.sceneKey;
+                fixture.savedValue = picked;
+                fixture.alternateValue = alt;
+            } else {
+                fixture.secondSceneKey = currentScene.sceneKey;
+                fixture.secondSavedValue = picked;
+            }
+            ++choicesRecorded;
+            continue;
+        }
+        Fail("unexpected KTRF step while building multi-choice PlayData fixture");
+    }
+    Check(choicesRecorded == 2 && !fixture.secondSceneKey.empty() &&
+              fixture.secondSceneKey != fixture.sceneKey,
+          "multi-choice PlayData fixture did not reach two distinct choice scenes");
+    if (!source.Persistence().ReplaceCurrentScriptSnapshot(
+            currentScene.sceneKey, UINT32_C(0x3f800000), source.State(),
+            error) ||
+        !source.Persistence().SerializeSaveLog(&fixture.bytes, error)) {
         Fail(error->message);
     }
     source.Close();
@@ -389,19 +422,26 @@ int main(int argc, char** argv) {
               !committed && result == -2 &&
               choiceSession.ChoiceReplayLatchArmed(),
           "pre-SetSELECT frame consumed saved tag4");
+    // Automatic SetSELECT endTick (manualSelection=false): even when
+    // promptResult carries a conflicting AUTO-mode candidate, retail
+    // FUN_00431740 checks Replay Data (+0x98) last, overwrites promptResult
+    // with tag4, AND keeps +0x98 armed for every subsequent choice.
     const LiveSnapshot beforeRecordedSetSelect =
         CaptureLive(choiceSession.Session(), &error);
-    Check(choiceSession.UpdateChoice(true, &result, &committed, &error) &&
+    result = static_cast<int>(choiceSave.alternateValue);
+    Check(choiceSession.UpdateChoice(true, &result, &committed, &error,
+                                     /*manualSelection=*/false) &&
               committed && result == choiceSave.savedValue &&
-              !choiceSession.ChoiceReplayLatchArmed(),
-          "reached SetSELECT did not consume exactly the saved tag4 choice");
+              choiceSession.ChoiceReplayLatchArmed(),
+          "endTick SetSELECT did not replay tag4 over AUTO while keeping +0x98 armed");
     const LiveSnapshot afterRecordedSetSelect =
         CaptureLive(choiceSession.Session(), &error);
     Check(!SameLive(beforeRecordedSetSelect, afterRecordedSetSelect),
           "fresh Replay Data tag4 choice did not apply its routing effects");
     const int replayedChoice = result;
     committed = true;
-    Check(choiceSession.UpdateChoice(true, &result, &committed, &error) &&
+    Check(choiceSession.UpdateChoice(true, &result, &committed, &error,
+                                     /*manualSelection=*/false) &&
               !committed && result == replayedChoice,
           "fresh Replay Data accepted the same saved choice twice");
     const LiveSnapshot afterDuplicateSetSelect =
@@ -409,11 +449,78 @@ int main(int argc, char** argv) {
     Check(SameLive(afterRecordedSetSelect, afterDuplicateSetSelect),
           "fresh Replay Data applied saved choice effects more than once");
 
+    // Advance all the way to the SECOND recorded physical choice and verify
+    // movie-mode replays it automatically from tag4 as well, keeping +0x98
+    // armed throughout.
+    for (int guard = 0;
+         guard < 128 &&
+         choiceSession.CurrentScene().sceneKey != choiceSave.secondSceneKey;
+         ++guard) {
+        bool reachedTerminal = false;
+        Check(choiceSession.AdvanceAfterSceneEnd(&reachedTerminal, &error) &&
+                  !reachedTerminal,
+              error.message);
+    }
+    Check(choiceSession.CurrentScene().sceneKey == choiceSave.secondSceneKey &&
+              choiceSession.ChoiceReplayLatchArmed(),
+          "Replay Data did not reach second recorded choice with +0x98 still armed");
+    result = -1;
+    committed = false;
+    Check(choiceSession.UpdateChoice(true, &result, &committed, &error,
+                                     /*manualSelection=*/false) &&
+              committed && result == choiceSave.secondSavedValue &&
+              choiceSession.ChoiceReplayLatchArmed(),
+          "second SetSELECT did not auto-replay from tag4 in movie mode");
+
+    // Restart from A00 and verify manual player takeover (manualSelection=true)
+    // disarms +0x98 (retail vtable +0x94(0)), commits the manual choice, and
+    // leaves later prompts interactive rather than consulting tag4.
     Check(choiceSession.RestartFromRecordedChoiceOracle(choiceSave.bytes, &error),
           error.message);
     Check(choiceSession.CurrentScene().sceneKey == expectedFreshScene.sceneKey &&
               choiceSession.ChoiceReplayLatchArmed(),
           "Replay Data LOAD did not restart A00 with the selected choice oracle");
+    for (int guard = 0;
+         guard < 8 && choiceSession.CurrentScene().sceneKey != choiceSave.sceneKey;
+         ++guard) {
+        bool reachedTerminal = false;
+        Check(choiceSession.AdvanceAfterSceneEnd(&reachedTerminal, &error) &&
+                  !reachedTerminal,
+              error.message);
+    }
+    Check(choiceSession.CurrentScene().sceneKey == choiceSave.sceneKey,
+          "restarted Replay Data did not reach A03 for manual takeover test");
+    int manualChoice = static_cast<int>(choiceSave.alternateValue);
+    committed = false;
+    Check(choiceSession.UpdateChoice(true, &manualChoice, &committed, &error,
+                                     /*manualSelection=*/true) &&
+              committed && manualChoice == choiceSave.alternateValue &&
+              !choiceSession.ChoiceReplayLatchArmed(),
+          "manual PlayData choice did not commit override and disarm +0x98");
+    // Verify RestartFromRecordedChoiceOracle re-arms +0x98 after disarming.
+    Check(choiceSession.RestartFromRecordedChoiceOracle(choiceSave.bytes, &error),
+          error.message);
+    Check(choiceSession.CurrentScene().sceneKey == expectedFreshScene.sceneKey &&
+              choiceSession.ChoiceReplayLatchArmed(),
+          "post-disarm RestartFromRecordedChoiceOracle did not re-arm +0x98");
+    // Verify AdvanceAfterSceneEnd gracefully resolves BlockedChoice from tag4
+    // when a choice scene reaches Next without a prior UpdateChoice call.
+    for (int guard = 0;
+         guard < 8 && choiceSession.CurrentScene().sceneKey != choiceSave.sceneKey;
+         ++guard) {
+        bool reachedTerminal = false;
+        Check(choiceSession.AdvanceAfterSceneEnd(&reachedTerminal, &error) &&
+                  !reachedTerminal,
+              error.message);
+    }
+    Check(choiceSession.CurrentScene().sceneKey == choiceSave.sceneKey,
+          "BlockedChoice test did not reach A03");
+    bool blockedTerminal = true;
+    Check(choiceSession.AdvanceAfterSceneEnd(&blockedTerminal, &error) &&
+              !blockedTerminal &&
+              choiceSession.CurrentScene().sceneKey != choiceSave.sceneKey &&
+              choiceSession.ChoiceReplayLatchArmed(),
+          "AdvanceAfterSceneEnd failed to auto-resolve BlockedChoice from tag4");
 
     choiceSession.Close();
     Check(choiceFixture.live == 0 &&
@@ -499,7 +606,10 @@ int main(int argc, char** argv) {
     std::cout << "SCHOOL DAYS PLAYDATA SESSION GATE PASS\n"
               << "save_oracle_fresh_a00_start=PASS\n"
               << "choice_latch_deferred_until_setselect=PASS\n"
-              << "saved_tag4_consumed_at_setselect=PASS\n"
+              << "saved_tag4_replayed_across_multiple_choices=PASS\n"
+              << "saved_tag4_overrides_auto_at_endtick=PASS\n"
+              << "manual_selection_disarms_replay_latch=PASS\n"
+              << "blocked_choice_advance_auto_resolved=PASS\n"
               << "saved_tag4_effects_applied_once=PASS\n"
               << "armed_load_tag4_only=PASS\n"
               << "post_latch_load_restarts_a00=PASS\n"

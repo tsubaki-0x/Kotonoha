@@ -12,10 +12,12 @@ struct Kotonoha_Game;
 namespace Kotonoha {
 
 // Isolated implementation of SceneView PlayData.  The selected SaveFile is
-// restored into a private KTRF session (state/history/persistence + SceneKey),
-// while the live narrative owner remains untouched.  Recorded tag4 choices are
-// replay data: the one-shot latch is consumed only when the physical ORS reaches
-// SetSELECT.  Nothing in this object aliases the live SchoolDaysKtrfGameplayBridge.
+// restored as recorded tag4 choice input into a private KTRF session starting
+// at A00, while the live narrative owner remains untouched.  Matching retail
+// SCHOOLDAYS HQ.exe FUN_00431740, the +0x98 replay latch remains armed across
+// automatic tag4 choice replays at SetSELECT endTick and is disarmed only when
+// the player manually selects an option before endTick (vtable +0x94(0)).
+// Nothing in this object aliases the live SchoolDaysKtrfGameplayBridge.
 class SchoolDaysPlayDataSession {
 public:
     SchoolDaysPlayDataSession() = default;
@@ -39,9 +41,9 @@ public:
     const SchoolDaysKtrfSession& Session() const { return session_; }
     SchoolDaysKtrfSession& Session() { return session_; }
 
-    // While the one-shot replay latch is armed, SceneView can replace the tag4
-    // oracle without changing the fresh private playback state.  This is
-    // deliberately narrower than a normal LOAD and never touches the live owner.
+    // While the replay latch is armed, SceneView can replace the tag4 oracle
+    // without changing the fresh private playback state.  This is deliberately
+    // narrower than a normal LOAD and never touches the live owner.
     bool ReplaceRecordedChoiceOracle(const std::vector<uint8_t>& saveBytes,
                                      Kotonoha_KtrfError* error);
 
@@ -53,14 +55,19 @@ public:
     bool RestartFromRecordedChoiceOracle(const std::vector<uint8_t>& saveBytes,
                                          Kotonoha_KtrfError* error);
 
-    // Commits a resolved prompt into the private router/SLog. While the native
-    // +0x98 latch is armed, the first SetSELECT that has actually reached its
-    // ORS start tick is answered from loaded tag4 (or -1 when absent) and
-    // consumes the latch; later prompts are interactive.
+    // Commits a resolved prompt into the private router/SLog, matching retail
+    // SCHOOLDAYS HQ.exe FUN_00431740:
+    // - manualSelection=true (player clicked an option before endTick): when
+    //   *promptResult != -2, commits the player's choice and disarms the native
+    //   +0x98 replay latch (vtable +0x94(0)) so later prompts stay interactive.
+    // - manualSelection=false (SetSELECT reached endTick): while +0x98 is
+    //   armed, overwrites *promptResult with recorded tag4 (or -1 when absent),
+    //   even over AUTO mode, and keeps +0x98 armed for subsequent choices; once
+    //   disarmed, commits *promptResult normally when != -2.
     // promptResult is the Gameplay::promptId storage in production, but keeping
     // this seam scalar makes the routing owner independent from Prompt/SDL UI.
     bool UpdateChoice(bool setSelectReached, int* promptResult, bool* committed,
-                      Kotonoha_KtrfError* error);
+                      Kotonoha_KtrfError* error, bool manualSelection = false);
 
     // Called once the current ORS has physically ended.  Routing is advanced
     // only in this private session.  terminal=true destroys the temporary

@@ -216,8 +216,12 @@ bool GameScene::ensureMenuBar() {
   int64_t feeling001 = 0;
   int64_t feeling002 = 0;
   Kotonoha_KtrfError stateError{};
-  if (!runtime.bridge.Session().State().ReadSessionInt("001", &feeling001, &stateError) ||
-      !runtime.bridge.Session().State().ReadSessionInt("002", &feeling002, &stateError) ||
+  auto &activeSession =
+      (runtime.playDataPlayback && runtime.playDataPlayback->IsOpen())
+          ? runtime.playDataPlayback->Session()
+          : runtime.bridge.Session();
+  if (!activeSession.State().ReadSessionInt("001", &feeling001, &stateError) ||
+      !activeSession.State().ReadSessionInt("002", &feeling002, &stateError) ||
       feeling001 < std::numeric_limits<int>::min() ||
       feeling001 > std::numeric_limits<int>::max() ||
       feeling002 < std::numeric_limits<int>::min() ||
@@ -244,7 +248,11 @@ void GameScene::restoreMenuBarFeelingState() {
   // A whole-session restore already supplies the final feeling values. An
   // outstanding writer latch from the abandoned scene must not animate them
   // again or emit a false SeUp/SeDown when the next MenuBar frame is updated.
-  (void)runtime.bridge.Session().ConsumeTopMeterRefreshRequest();
+  auto &activeSession =
+      (runtime.playDataPlayback && runtime.playDataPlayback->IsOpen())
+          ? runtime.playDataPlayback->Session()
+          : runtime.bridge.Session();
+  (void)activeSession.ConsumeTopMeterRefreshRequest();
   if (!menuBar.IsOpen()) {
     // Even an earlier failed Open must be retryable in the new save context.
     menuBarAttempted = false;
@@ -253,8 +261,8 @@ void GameScene::restoreMenuBarFeelingState() {
   int64_t feeling001 = 0;
   int64_t feeling002 = 0;
   Kotonoha_KtrfError stateError{};
-  if (!runtime.bridge.Session().State().ReadSessionInt("001", &feeling001, &stateError) ||
-      !runtime.bridge.Session().State().ReadSessionInt("002", &feeling002, &stateError) ||
+  if (!activeSession.State().ReadSessionInt("001", &feeling001, &stateError) ||
+      !activeSession.State().ReadSessionInt("002", &feeling002, &stateError) ||
       feeling001 < std::numeric_limits<int>::min() ||
       feeling001 > std::numeric_limits<int>::max() ||
       feeling002 < std::numeric_limits<int>::min() ||
@@ -523,9 +531,9 @@ bool GameScene::handleEvent(Kotonoha::EventRef event) {
     if (runtime.choiceInteraction.LeftClick(x, y, runtime.tick, &result)) {
       runtime.choicePresentation.result = result;
       if (result >= 0 && static_cast<std::size_t>(result) < visible.size())
-        runtime.choose(visible[static_cast<std::size_t>(result)]);
+        runtime.choose(visible[static_cast<std::size_t>(result)], true);
       else
-        runtime.choose(result);
+        runtime.choose(result, true);
     }
     // A stale click is still a prompt click; native does not leak it through to
     // narrative handlers or synthesize a new hover selection from button-down.

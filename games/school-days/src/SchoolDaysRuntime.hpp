@@ -371,7 +371,7 @@ class Runtime final : public Kotonoha::Runtime {
   void resetBackgroundComposition();
   bool play(Kotonoha_orsEvent &event, const std::string &logical,
             const std::string &channel, const std::string &loop = {});
-  void choose(int value);
+  void choose(int value, bool manualSelection = true);
   void configureChoice(Kotonoha_orsEvent &event);
   int semanticChoiceForSlot(int slot) const;
   void updateChoiceInteraction();

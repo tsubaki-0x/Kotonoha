@@ -2053,6 +2053,7 @@ void Runtime::startPlayDataPlayback(int slot) {
   playDataBacklogScene.clear();
   playDataPlayback = std::move(playback);
   bindScene(playDataPlayback->CurrentScene(), playDataPlayback->CurrentGameplay());
+  if (gameScene) gameScene->restoreMenuBarFeelingState();
 }
 
 void Runtime::finishTemporaryPlayback(bool returnToReplay) {
@@ -2179,9 +2180,11 @@ void Runtime::bindScene(const Kotonoha::SchoolDaysKtrfScene &next,
 
 void Runtime::configureLxhFade() {
   lxhFade.Reset();
-  // Replay sessions use their own timeline and must not own LxH fades.
-  // Packed sessions with LxH disabled use original retail HQ scripts only.
-  if (!assets || temporaryPlaybackActive() ||
+  // Ordinary HScene replay uses its own timeline and must not own LxH fades.
+  // PlayData replays a full route to its ending and therefore allows LxH fades
+  // whenever LxH is mounted.
+  const bool replay = replayPlayback && replayPlayback->IsOpen();
+  if (!assets || replay ||
       (assets->usesPackedResources() && !assets->lxhMounted()))
     return;
   std::string expectedMovie;
@@ -2998,7 +3001,8 @@ void Runtime::dispatch(Kotonoha_orsEvent &event) {
     const bool endRoll = event.command == END_ROLL;
     const char *logical = endRoll ? Text(event.data.path_end->path)
                                   : Text(event.data.play_movie->path);
-    if (!endRoll && lxhFirstTranslationEvent && !temporaryPlaybackActive() &&
+    if (!endRoll && lxhFirstTranslationEvent &&
+        !(replayPlayback && replayPlayback->IsOpen()) &&
         logical && Kotonoha::SchoolDaysLxhContent::IsPackResource(
                        std::string(logical) + ".wmv")) {
       // LxH movies are authored for 1x playback, even when the previous route
@@ -3118,17 +3122,6 @@ void Runtime::dispatch(Kotonoha_orsEvent &event) {
   case SetSELECT: {
     if (committed) break;
     configureChoice(event);
-    if (playDataPlayback && playDataPlayback->IsOpen()) {
-      int promptResult = -2;
-      bool choiceCommitted = false;
-      Kotonoha_KtrfError error{};
-      Check(playDataPlayback->UpdateChoice(true, &promptResult, &choiceCommitted, &error), error);
-      if (choiceCommitted) {
-        committed = true;
-        choicePresentation.result = promptResult;
-        armChoiceExit(promptResult);
-      }
-    }
     break;
   }
   case BLACK_FADE:
@@ -3161,11 +3154,11 @@ void Runtime::configureChoice(Kotonoha_orsEvent &event) {
   }
   choiceInteraction.Configure(policy, count);
   choiceInteraction.SetAutoMode(config.autoMode);
-  // Original v1.02 0x431740 calls 0x4250B0(0) while SETSELECT is shown:
-  // effective +0x538 becomes 1x, while the selected MenuBar index at +0x504
-  // remains untouched and is restored after the choice. This also unmutes
-  // audio for the choice SE and gives the player its full 48-tick exit tail.
-  if (!choiceSpeedOverrideActive) {
+  // Original v1.02 FUN_00431740 calls 0x4250B0(0) while SETSELECT is shown
+  // only when Auto Mode (+0x134) is OFF: effective +0x538 becomes 1x, while
+  // the selected MenuBar index at +0x504 remains untouched and is restored
+  // after the choice.
+  if (!config.autoMode && !choiceSpeedOverrideActive) {
     choiceSpeedOverrideActive = true;
     applyEffectivePlaybackRate(1.0);
   }
@@ -3194,7 +3187,7 @@ void Runtime::armChoiceExit(int selected) {
   choicePresentation.exitStartTick = tick;
   choicePresentation.exitActive = true;
   choicePresentation.finalFrameRendered = false;
-  if (!temporaryPlaybackActive()) {
+  if (!(replayPlayback && replayPlayback->IsOpen())) {
     choiceMenuFrozen = true;
     choiceMenuNextSceneBound = false;
     choiceFeelEligible = selected >= 0;
@@ -3210,7 +3203,7 @@ void Runtime::updateChoiceInteraction() {
   if (!choiceInteraction.AdvanceToTick(tick, &result)) return;
   const int semantic = result >= 0 ? semanticChoiceForSlot(result) : result;
   choicePresentation.result = semantic;
-  choose(semantic);
+  choose(semantic, /*manualSelection=*/false);
 }
 
 bool Runtime::choiceTailActive() const {
@@ -3260,14 +3253,16 @@ void Runtime::updateChoiceMenuUnlock(uint32_t nowMs,
   choiceMenuCueDurationMs = 0;
 }
 
-void Runtime::choose(int value) {
+void Runtime::choose(int value, bool manualSelection) {
   if (committed) return;
   traceDev("ChoiceSelected");
   if (playDataPlayback && playDataPlayback->IsOpen()) {
     int promptResult = value;
     bool choiceCommitted = false;
     Kotonoha_KtrfError error{};
-    Check(playDataPlayback->UpdateChoice(true, &promptResult, &choiceCommitted, &error), error);
+    Check(playDataPlayback->UpdateChoice(true, &promptResult, &choiceCommitted,
+                                         &error, manualSelection),
+          error);
     if (!choiceCommitted) return;
     committed = true;
     choicePresentation.result = promptResult;
@@ -3309,20 +3304,37 @@ void Runtime::advance() {
     return;
   }
   if (playDataPlayback && playDataPlayback->IsOpen()) {
+    const std::string sourceSceneKey = scene.sceneKey;
     bool terminal = false;
     Kotonoha_KtrfError error{};
     Check(playDataPlayback->AdvanceAfterSceneEnd(&terminal, &error), error);
     if (terminal) {
       cancelPreparedCarryFrame();
       finishTemporaryPlayback(true);
-    }
-    else {
+    } else {
+      const auto &nextScene = playDataPlayback->CurrentScene();
       Check(playDataPlayback->Session().Persistence().ReplaceCurrentScriptSnapshot(
-                playDataPlayback->CurrentScene().sceneKey,
-                UINT32_C(0x3f800000), playDataPlayback->Session().State(), &error),
+                nextScene.sceneKey, UINT32_C(0x3f800000),
+                playDataPlayback->Session().State(), &error),
             error);
-      bindScene(playDataPlayback->CurrentScene(), playDataPlayback->CurrentGameplay());
+      bindScene(nextScene, playDataPlayback->CurrentGameplay());
       commitCarryFrame();
+      if (episodeOverlay.ArmForNaturalHandoff(sourceSceneKey, nextScene.sceneKey)) {
+        const std::string logical =
+            Kotonoha::SchoolDaysEpisodeOverlay::TelopLogicalPath(
+                episodeOverlay.EpisodeNumber());
+        try {
+          episodeTelop = assets->resolve(logical);
+          SDL_Log("[SD-EPISODE] armed Episode %d scene=%s (PlayData)",
+                  episodeOverlay.EpisodeNumber(), nextScene.sceneKey.c_str());
+        } catch (const std::exception &overlayError) {
+          SDL_LogWarn(Kotonoha::LogUI,
+                      "School Days Episode telop unavailable: %s",
+                      overlayError.what());
+          episodeOverlay.Reset();
+          episodeTelop.clear();
+        }
+      }
     }
     return;
   }
@@ -3332,7 +3344,7 @@ void Runtime::advance() {
   using Kind = Kotonoha::SchoolDaysKtrfGameplayBridge::StepKind;
   if (result.kind == Kind::BlockedChoice) {
     cancelPreparedCarryFrame();
-    choose(-1);
+    choose(-1, /*manualSelection=*/false);
     advance();
   } else if (result.kind == Kind::SwappedScene) {
     openScene(result.scene);
@@ -3810,7 +3822,7 @@ void Runtime::update() {
   }
   // A fast frame must not dispatch the extra movie and terminal Next
   // together. Stop at the exact movie START to switch to 1x first.
-  if (lxhFirstTranslationEvent && !temporaryPlaybackActive()) {
+  if (lxhFirstTranslationEvent && !(replayPlayback && replayPlayback->IsOpen())) {
     for (auto *event = script.data; event != nullptr; event = event->next) {
       if (event->command != PLAY_MOVIE || event->eventTouched ||
           !event->data.play_movie || !event->data.play_movie->path ||
@@ -3861,7 +3873,7 @@ void Runtime::update() {
   }
   updateChoiceInteraction();
   if (timeline.ReadyToEnd(tick) && choicePresentationComplete()) {
-    if (lxhFirstTranslationEvent && !temporaryPlaybackActive())
+    if (lxhFirstTranslationEvent && !(replayPlayback && replayPlayback->IsOpen()))
       SDL_LogInfo(Kotonoha::LogUI,
                   "LxH terminal Next reached; starting countdown handoff: %s tick=%u",
                   scene.sceneKey.c_str(), tick);
@@ -4108,8 +4120,8 @@ void Runtime::renderGameplay(Kotonoha::RendererRef renderer, float) {
     subtitles->setPosition(elapsed);
     renderScene(*subtitles, renderer, 1);
   }
-  if (!temporaryPlaybackActive() && episodeOverlay.AppliesTo(scene.sceneKey) &&
-      !episodeTelop.empty()) {
+  if (!(replayPlayback && replayPlayback->IsOpen()) &&
+      episodeOverlay.AppliesTo(scene.sceneKey) && !episodeTelop.empty()) {
     const uint64_t sceneMs = static_cast<uint64_t>(std::max(0.0, elapsed) * 1000.0);
     const Uint8 alpha = Kotonoha::SchoolDaysEpisodeOverlay::Alpha(sceneMs);
     if (alpha != 0u) {
@@ -6567,20 +6579,23 @@ Runtime::MenuBarProjection Runtime::menuBarProjection() const {
   // an enabled AUTO status chip is separately persistent. After a real
   // selection, the meter alone appears only if its native delta detector
   // emitted SeUp/SeDown; the normal top chrome remains frozen separately.
-  projection.meterOnly = !temporary && choiceMenuFrozen &&
+  projection.meterOnly = !replay && choiceMenuFrozen &&
                          choiceFeelVisible;
-  projection.replayIndicator = playData;
-  projection.choiceTailFrozen = !temporary && choiceMenuFrozen;
+  projection.replayIndicator =
+      playData && playDataPlayback->ChoiceReplayLatchArmed();
+  projection.choiceTailFrozen = !replay && choiceMenuFrozen;
   return projection;
 }
 
 void Runtime::updateMenuBar(Kotonoha::SchoolDaysMenuBarPresenter &presenter,
                             uint32_t nowMs) {
-  const bool temporary = temporaryPlaybackActive();
+  const bool replay = replayPlayback && replayPlayback->IsOpen();
+  const bool playData = playDataPlayback && playDataPlayback->IsOpen();
   const MenuBarProjection projection = menuBarProjection();
 
   // Ordinary HScene replay owns the authenticated action-inhibit path. Replay
-  // Data keeps Save/Load/BackLog live and owns the replay-indicator controls.
+  // Data keeps Save/Load/BackLog live and owns the replay-indicator controls
+  // while its +0x98 latch remains armed.
   // A retained narrative handoff must not suppress a temporary playback owner.
   presenter.SetRuntimeState(config.autoMode, paused, speedIndex,
                             config.superSkip, projection.speedControlsEnabled,
@@ -6595,13 +6610,14 @@ void Runtime::updateMenuBar(Kotonoha::SchoolDaysMenuBarPresenter &presenter,
 
   int64_t feeling001 = 0;
   int64_t feeling002 = 0;
-  if (!temporary) {
-    if (bridge.Session().ConsumeTopMeterRefreshRequest())
+  if (!replay) {
+    auto &session = playData ? playDataPlayback->Session() : bridge.Session();
+    if (session.ConsumeTopMeterRefreshRequest())
       presenter.RequestFeelingRefresh();
     if (presenter.FeelingLatch()) {
       Kotonoha_KtrfError error{};
-      Check(bridge.Session().State().ReadSessionInt("001", &feeling001, &error), error);
-      Check(bridge.Session().State().ReadSessionInt("002", &feeling002, &error), error);
+      Check(session.State().ReadSessionInt("001", &feeling001, &error), error);
+      Check(session.State().ReadSessionInt("002", &feeling002, &error), error);
       if (feeling001 < std::numeric_limits<int>::min() ||
           feeling001 > std::numeric_limits<int>::max() ||
           feeling002 < std::numeric_limits<int>::min() ||
@@ -6624,7 +6640,7 @@ void Runtime::updateMenuBar(Kotonoha::SchoolDaysMenuBarPresenter &presenter,
   else if (feelingSfx == 4)
     playSound(Ui::UiSfxCue::Down);
   updateChoiceMenuUnlock(nowMs, presenter.FeelingLatch());
-  presenter.SetChoiceTailFrozen(choiceMenuFrozen && !temporary);
+  presenter.SetChoiceTailFrozen(choiceMenuFrozen && !replay);
 }
 
 void Runtime::applyEffectivePlaybackRate(double rate) {
@@ -6942,10 +6958,16 @@ void Runtime::loadSlot(int slot) {
               UINT32_C(0x3f800000), playDataPlayback->Session().State(), &error),
           error);
     closePanels();
+    choiceMenuFrozen = false;
+    choiceMenuNextSceneBound = false;
+    choiceFeelEligible = false;
+    choiceFeelVisible = false;
+    choiceMenuCueDurationMs = 0;
     playDataBacklogStore.ResetTransient();
     playDataBacklogIndex = 0;
     playDataBacklogScene.clear();
     bindScene(playDataPlayback->CurrentScene(), playDataPlayback->CurrentGameplay());
+    if (gameScene) gameScene->restoreMenuBarFeelingState();
     paused = userPaused;
     return;
   }
