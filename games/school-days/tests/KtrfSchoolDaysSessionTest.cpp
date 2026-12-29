@@ -1097,6 +1097,62 @@ int main(int argc, char **argv) {
     Check(EndsWith(result.scene.orsPath, ".ENG.ORS"), "wrong ORS extension");
     ++loads;
   }
+  // Verify retail RouteProcSDHQ.dll FUN_100067c0 parity for Episode 2-6 SP
+  // scenes whose KTRF transition did not emit overflow.sdhq:callback_00
+  // (e.g. Route 2/Scene 2 -> SP206 and Route 4/Scene 0 -> SP301).
+  for (const std::pair<int, int> coord :
+       {std::pair<int, int>{2, 2}, std::pair<int, int>{4, 0}}) {
+    const int expectedSp =
+        Kotonoha::SchoolDaysBackRules::SpForScene(coord.first, coord.second);
+    const char *sceneKey =
+        Kotonoha::SchoolDaysBackRules::SceneKeyFor(coord.first, coord.second);
+    Check(expectedSp > 0 && sceneKey != nullptr,
+          "expected Episode 2-3 SP coordinate missing from BackRules");
+    Kotonoha::SchoolDaysKtrfSession spAudit;
+    Check(spAudit.Open(argv[1], argv[2], &error), error.message);
+    Kotonoha::SchoolDaysKtrfScene initScene;
+    Check(spAudit.ResetNewGame(&initScene, &error), error.message);
+    Kotonoha::SchoolDaysKtrfScene targetScene;
+    Check(spAudit.ResolveSceneKey(sceneKey, &targetScene, &error),
+          error.message);
+    Check(spAudit.DebugActivateNode(targetScene.nodeIndex, &error) &&
+              spAudit.State().WriteCoordinate(coord.first, coord.second,
+                                              &error),
+          error.message);
+    uint32_t spChoiceCount = 0u;
+    Check(Kotonoha_KtrfRouterCurrentChoiceCount(&spAudit.Adapter()->router,
+                                                &spChoiceCount, &error),
+          error.message);
+    if (spChoiceCount != 0u) {
+      int spAccepted = 0;
+      Check(spAudit.CommitChoice(FirstChoiceValue(spAudit.Adapter(), &error),
+                                 &spAccepted, &error) &&
+                spAccepted != 0,
+            "SP parity test choice commit failed");
+    }
+    Kotonoha::SchoolDaysKtrfSession::StepResult spStep;
+    Check(spAudit.Advance("ktrf:next", &spStep, &error) &&
+              (spStep.kind == Kotonoha::SchoolDaysKtrfSession::StepKind::Scene ||
+               spStep.kind ==
+                   Kotonoha::SchoolDaysKtrfSession::StepKind::Terminal),
+          "SP parity test advance did not leave SP scene");
+    Check(spStep.HasHook("overflow.sdhq:callback_00"),
+          "Episode 2-6 SP exit did not synthesize overflow.sdhq:callback_00");
+    char spName[16]{};
+    std::snprintf(spName, sizeof(spName), "SP%03d", expectedSp);
+    int64_t sessionSp = 0;
+    Check(spAudit.Persistence().GlobalIntegerIsSet(spName) &&
+              spAudit.State().ReadSessionInt(spName, &sessionSp, &error) &&
+              sessionSp != 0,
+          "Episode 2-6 SP exit did not set GlobalFlag and session SP flag");
+    Kotonoha::SchoolDaysKtrfSession::RouteMapCheckpointPlan spPlan;
+    Check(spAudit.PlanRouteMapCheckpoint(expectedSp, &spPlan, &error) &&
+              spPlan.destination.route == coord.first &&
+              spPlan.destination.scene == coord.second &&
+              spPlan.destination.sceneKey == sceneKey,
+          "Episode 2-6 SP tag3 checkpoint did not capture pre-transition coordinate");
+  }
+
   Check(transitions >= 8u, "too few transitions");
   Check(loads >= 8u, "too few ORS loads");
   Check(choices >= 1u, "no choice exercised");

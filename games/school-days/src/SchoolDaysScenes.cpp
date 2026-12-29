@@ -344,26 +344,49 @@ bool GameScene::ensureChoiceScratch(Kotonoha::RendererRef renderer,
   choiceScratchTexts.clear();
   choiceScratchLines.clear();
   if (!choiceFont || runtime.choice == nullptr || visible.empty() ||
-      visible.size() > 2u)
+      visible.size() > 2u) {
+    if (!choiceFont) {
+      SDL_LogWarn(Kotonoha::LogUI,
+                  "School Days choice scratch skipped: choiceFont is null");
+    }
     return false;
+  }
 
   Kotonoha::SurfacePtr scratch{
       SDL_CreateSurface(1024, 512, SDL_PIXELFORMAT_RGBA32)};
-  if (!scratch || !SDL_FillSurfaceRect(scratch.get(), nullptr, 0u)) return false;
+  if (!scratch || !SDL_FillSurfaceRect(scratch.get(), nullptr, 0u)) {
+    SDL_LogWarn(Kotonoha::LogUI,
+                "School Days choice scratch surface creation failed: %s",
+                SDL_GetError());
+    return false;
+  }
 
   using Plan = Kotonoha::SchoolDaysChoiceTextPlan;
   std::vector<std::vector<Plan::Line>> wrappedLines;
   wrappedLines.reserve(visible.size());
   for (std::size_t slot = 0; slot < visible.size(); ++slot) {
     auto lines = Plan::WrapRetailEnglish(Utf8ToUtf16(localizedTexts[slot]));
-    if (lines.size() > 5u) return false;
+    if (lines.size() > 5u) {
+      // Never hide all choices silently if a localized string wraps past 5
+      // lines: log and clamp to the 5-line atlas slot height.
+      SDL_LogWarn(Kotonoha::LogUI,
+                  "School Days choice slot %zu wrapped to %zu lines (>5); "
+                  "clamping to preserve choice visibility",
+                  slot, lines.size());
+      lines.resize(5u);
+    }
     for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
       const std::string utf8 = Utf16ToUtf8(lines[lineIndex].text);
       if (utf8.empty()) continue;
       Kotonoha::SurfacePtr rendered{Kotonoha::SchoolDaysSubtitleTypography::Render(
           choiceFont.get(), utf8.c_str(), utf8.size(),
           choiceChineseFallback.get())};
-      if (!rendered) return false;
+      if (!rendered) {
+        SDL_LogWarn(Kotonoha::LogUI,
+                    "School Days choice line render failed (slot=%zu line=%zu)",
+                    slot, lineIndex);
+        return false;
+      }
       const int measuredWidth = std::max(1, Plan::Measure(lines[lineIndex].text));
       SDL_Rect destination{0,
                            static_cast<int>(slot) * 256 +
@@ -371,8 +394,12 @@ bool GameScene::ensureChoiceScratch(Kotonoha::RendererRef renderer,
                            std::min({measuredWidth, 1024, rendered->w}),
                            std::min(Plan::kGlyphHeight, rendered->h)};
       if (!SDL_BlitSurfaceScaled(rendered.get(), nullptr, scratch.get(),
-                                 &destination, SDL_SCALEMODE_LINEAR))
+                                 &destination, SDL_SCALEMODE_LINEAR)) {
+        SDL_LogWarn(Kotonoha::LogUI,
+                    "School Days choice scratch blit failed: %s",
+                    SDL_GetError());
         return false;
+      }
     }
     wrappedLines.push_back(std::move(lines));
   }
@@ -380,6 +407,9 @@ bool GameScene::ensureChoiceScratch(Kotonoha::RendererRef renderer,
   choiceScratch.reset(SDL_CreateTextureFromSurface(&renderer, scratch.get()));
   if (!choiceScratch || !Kotonoha::MarkTTFTextRaster(*choiceScratch) ||
       !SDL_SetTextureBlendMode(choiceScratch.get(), SDL_BLENDMODE_BLEND)) {
+    SDL_LogWarn(Kotonoha::LogUI,
+                "School Days choice scratch texture creation failed: %s",
+                SDL_GetError());
     choiceScratch.reset();
     return false;
   }
@@ -388,6 +418,15 @@ bool GameScene::ensureChoiceScratch(Kotonoha::RendererRef renderer,
   choiceScratchTexts = std::move(localizedTexts);
   choiceScratchLines = std::move(wrappedLines);
   return true;
+}
+
+void GameScene::clearChoiceCache() {
+  lastChoice = nullptr;
+  choiceScratch.reset();
+  choiceScratchEvent = nullptr;
+  choiceScratchSlots.clear();
+  choiceScratchTexts.clear();
+  choiceScratchLines.clear();
 }
 
 void GameScene::renderChoices(Kotonoha::RendererRef renderer) {

@@ -111,6 +111,9 @@ public:
   // Explicit NewGame/LOAD/RouteMap restoration changes KTRF session state
   // while this GameScene and its MenuBar remain alive in the same process.
   void restoreMenuBarFeelingState();
+  // Drop raw Kotonoha_orsEvent* caches before the active Gameplay/ORS owner
+  // can be destroyed during multi-scene skips or handoffs.
+  void clearChoiceCache();
   // Retail keyboard accelerators from upstream use the presenter controls.
   void toggleMenuBarAutoHideLock() { menuBar.ToggleAutoHideLock(); }
   void toggleMenuBarTopMeter() { menuBar.ToggleTopMeter(); }

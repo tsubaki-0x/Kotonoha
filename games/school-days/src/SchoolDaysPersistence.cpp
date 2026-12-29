@@ -824,6 +824,21 @@ bool SchoolDaysPersistence::RecordCheckpoint(int route, int scene,
     return Fail(error, KOTONOHA_KTRF_ERROR_ARGUMENT,
                 "School Days checkpoint argument is invalid");
   }
+  SchoolDaysFlgH snapshot;
+  if (!CaptureLocalFlgH(*state, &snapshot, error))
+    return false;
+  return RecordCheckpointWithSnapshot(route, scene, sceneKey,
+                                      std::move(snapshot), state, error);
+}
+
+bool SchoolDaysPersistence::RecordCheckpointWithSnapshot(
+    int route, int scene, const std::string &sceneKey, SchoolDaysFlgH snapshot,
+    KtrfStateStore *state, Kotonoha_KtrfError *error) {
+  ClearError(error);
+  if (state == nullptr || sceneKey.empty()) {
+    return Fail(error, KOTONOHA_KTRF_ERROR_ARGUMENT,
+                "School Days checkpoint argument is invalid");
+  }
   const int sp = SchoolDaysBackRules::SpForScene(route, scene);
   if (sp <= 0) {
     return Fail(
@@ -839,10 +854,6 @@ bool SchoolDaysPersistence::RecordCheckpoint(int route, int scene,
   if (!state->Capture(&stateBefore, error))
     return false;
   const SchoolDaysPersistence persistenceBefore = *this;
-
-  SchoolDaysFlgH snapshot;
-  if (!CaptureLocalFlgH(*state, &snapshot, error))
-    return false;
 
   size_t checkpointCount = 0u;
   bool recorded = false;

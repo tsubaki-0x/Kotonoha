@@ -310,6 +310,12 @@ public:
   static void AdvanceScene(Runtime &runtime) {
     runtime.advance();
   }
+  static bool FramePrimaryReady(const Runtime &runtime) {
+    return runtime.framePrimaryReady;
+  }
+  static void RenderGameplay(Runtime &runtime, Kotonoha::Engine &engine) {
+    runtime.renderGameplay(engine.GetRenderer(), 1.0f);
+  }
   static bool ChoiceFeelVisible(const Runtime &runtime) {
     return runtime.choiceFeelVisible;
   }
@@ -990,6 +996,51 @@ void TestPlayDataChoiceParityAndAutoPrecedence(const char *route,
   }
 }
 
+void TestRapidSkipToNextChoiceNoCrash(const char *route, const fs::path &root) {
+  const auto documents = root / "documents-rapid-skip";
+  fs::create_directories(documents);
+  PutConfig(documents / "Config.DAT", "< Config.dat >\n[Skip]=\"1\"\n");
+  auto assets = std::make_shared<SchoolDays::Assets>(root);
+  Application app(assets, route, documents);
+
+  // Rapidly fire Mode 5 (SkipToNextChoice) multiple times in quick succession:
+  //   1) First press skips A00->A03 and arms pendingSeek to SkipFRAME-24 (1.0s).
+  //   2) Immediate second press while pendingSeek is active must be a no-op.
+  //   3) After pendingSeek settles at tick=24 (inside the 1s pre-choice window
+  //      where protectedSkipToEndTarget() is empty), repeated presses must stay
+  //      a graceful retail no-op instead of throwing "no skip target".
+  app.runtime.openPanel(4);
+  Require(app.runtime.debugNode() == "00/00-00-A03",
+          "rapid skip did not reach A03");
+  app.runtime.openPanel(4); // while pendingSeek is armed
+  app.runtime.update();
+  Require(app.runtime.debugNode() == "00/00-00-A03" &&
+              *app.runtime.debugNodeSeconds() == 1.0,
+          "rapid skip while pendingSeek drifted from SkipFRAME-24");
+
+  for (int i = 0; i < 6; ++i) {
+    app.runtime.openPanel(4);
+    SDL_Event rightKey{};
+    rightKey.type = SDL_EVENT_KEY_DOWN;
+    rightKey.key.key = SDLK_RIGHT;
+    (void)app.runtime.onEvent(rightKey);
+  }
+  Require(app.runtime.debugNode() == "00/00-00-A03" &&
+              *app.runtime.debugNodeSeconds() == 1.0,
+          "repeated Mode 5 / Right Arrow in 1s pre-choice window altered state");
+
+  // Advance to tick=48 where SetSELECT becomes visible even without a CreateBG
+  // (simulating the 35 movie-backed choice scenes where primaryReady is false):
+  // framePrimaryReady must be true so VisualTransition::compose() cannot paint
+  // a stale carry-frame over the rendered choices.
+  using Access = SchoolDays::RuntimeChoiceTestAccess;
+  Access::Seek(app.runtime, 48);
+  Access::RenderGameplay(app.runtime, app.engine);
+  Require(Access::Pending(app.runtime) &&
+              Access::FramePrimaryReady(app.runtime),
+          "visible SetSELECT on a scene without CreateBG must set framePrimaryReady");
+}
+
 int RunBarrierCase(const char *name, void (*test)(const char*, const fs::path&),
                    const char *route, const fs::path &root) {
   try {
@@ -1018,6 +1069,7 @@ int main(int argc, char **argv) {
     TestTurboCannotCrossChoiceWithLongFrame(argv[1], temporary.path);
     TestTransportFadeBeforeSeek(argv[1], temporary.path);
     TestPlayDataChoiceParityAndAutoPrecedence(argv[1], temporary.path);
+    TestRapidSkipToNextChoiceNoCrash(argv[1], temporary.path);
     int failures = 0;
     failures += RunBarrierCase("T1 menu visible", TestSkipChoiceVisible, argv[1], temporary.path);
     failures += RunBarrierCase("T12 frozen post-choice menu",
