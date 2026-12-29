@@ -169,8 +169,49 @@ void CheckPage(const fs::path &root, Model::Variant variant, int major,
     Require(!model.IsControlAvailable(11 + local) &&
                 !model.Activate(&action, &error),
             "Locked Route Map node unexpectedly activates");
-    model.SetNodeAvailable(local, true);
+    // Retail SysMenuSDHQ.dll FUN_1000C3D0: globally seen only (NodeHistory=true,
+    // NodeAvailable=false) renders Band 1 (NodeLocked) and no Band 0 hover.
     model.SetNodeHistory(local, true);
+    {
+      const auto histPlan = MapPlan::Build(model);
+      const bool hasLocked = std::any_of(
+          histPlan.begin(), histPlan.end(), [&](const auto &sprite) {
+            return sprite.role == MapPlan::Role::NodeLocked &&
+                   sprite.index == local &&
+                   sprite.recordIndex ==
+                       MapPlan::NodeRecordIndex(major, subpage, local,
+                                                MapPlan::NodeBand::Locked);
+          });
+      const bool hasHover = std::any_of(
+          histPlan.begin(), histPlan.end(), [&](const auto &sprite) {
+            return sprite.role == MapPlan::Role::NodeHover &&
+                   sprite.index == local;
+          });
+      Require(hasLocked && !hasHover,
+              "Global-only Route Map node must render Band 1 without Band 0 hover");
+    }
+    model.SetNodeAvailable(local, true);
+    {
+      const auto availPlan = MapPlan::Build(model);
+      const bool hasAvailable = std::any_of(
+          availPlan.begin(), availPlan.end(), [&](const auto &sprite) {
+            return sprite.role == MapPlan::Role::NodeAvailable &&
+                   sprite.index == local &&
+                   sprite.recordIndex ==
+                       MapPlan::NodeRecordIndex(major, subpage, local,
+                                                MapPlan::NodeBand::Available);
+          });
+      const bool hasHover = std::any_of(
+          availPlan.begin(), availPlan.end(), [&](const auto &sprite) {
+            return sprite.role == MapPlan::Role::NodeHover &&
+                   sprite.index == local &&
+                   sprite.recordIndex ==
+                       MapPlan::NodeRecordIndex(major, subpage, local,
+                                                MapPlan::NodeBand::Hover);
+          });
+      Require(hasAvailable && hasHover,
+              "Jumpable hovered Route Map node must render Band 3 and Band 0 hover");
+    }
     Require(model.NodeHistory(local) && model.IsControlAvailable(11 + local) &&
                 model.Activate(&action, &error) &&
                 action.kind == Model::ActionKind::NodeRequested &&
@@ -184,8 +225,11 @@ void CheckPage(const fs::path &root, Model::Variant variant, int major,
               model.HitControl(dims.width, 2) == -1,
           "Route Map accepted pointer outside its CMAP");
 
-  // Verify all four navigation classes. Current chapter and subpage
-  // availability are independent of the node GlobalFlag projection.
+  // Verify all four navigation classes AND retail FUN_1000C3D0 render rules:
+  // nav hover records 7..10 emit only when hovered+available, and disabled
+  // overlays 29..32 emit only when the corresponding arrow is unavailable.
+  model.SetSelectionFromPointer(-1, -1);
+  const auto restPlan = MapPlan::Build(model);
   for (int control = 6; control <= 10; ++control) {
     const bool expected =
         control == 6 ||
@@ -196,6 +240,50 @@ void CheckPage(const fs::path &root, Model::Variant variant, int major,
          subpage + 1 < Model::SubpageCountForMajor(major));
     Require(model.IsControlAvailable(control) == expected,
             "Route Map navigation availability regressed");
+    if (control >= 7) {
+      const int navIndex = control - 7;
+      const bool hasDisabledOverlay = std::any_of(
+          restPlan.begin(), restPlan.end(), [&](const auto &sprite) {
+            return sprite.role == MapPlan::Role::NavigationOverlay &&
+                   sprite.index == navIndex;
+          });
+      const bool hasIdleHover = std::any_of(
+          restPlan.begin(), restPlan.end(), [&](const auto &sprite) {
+            return sprite.role == MapPlan::Role::CommonControl &&
+                   sprite.index == control;
+          });
+      Require(hasDisabledOverlay == !expected && !hasIdleHover,
+              "Route Map navigation disabled/hover sprite visibility drifted from retail");
+    }
+  }
+  // Verify current major tab emits Primary at rest and Secondary only when hovered.
+  {
+    const bool hasPrimaryAtRest = std::any_of(
+        restPlan.begin(), restPlan.end(), [&](const auto &sprite) {
+          return sprite.role == MapPlan::Role::CurrentMajorPrimary &&
+                 sprite.index == major;
+        });
+    const bool hasSecondaryAtRest = std::any_of(
+        restPlan.begin(), restPlan.end(), [&](const auto &sprite) {
+          return sprite.role == MapPlan::Role::CurrentMajorSecondary &&
+                 sprite.index == major;
+        });
+    Require(hasPrimaryAtRest && !hasSecondaryAtRest,
+            "Route Map active episode tab must show Primary (not Secondary) at rest");
+    model.SetSelectionFromPointer(major + 1, 2);
+    const auto hoverMajorPlan = MapPlan::Build(model);
+    const bool hasPrimaryOnHover = std::any_of(
+        hoverMajorPlan.begin(), hoverMajorPlan.end(), [&](const auto &sprite) {
+          return sprite.role == MapPlan::Role::CurrentMajorPrimary &&
+                 sprite.index == major;
+        });
+    const bool hasSecondaryOnHover = std::any_of(
+        hoverMajorPlan.begin(), hoverMajorPlan.end(), [&](const auto &sprite) {
+          return sprite.role == MapPlan::Role::CurrentMajorSecondary &&
+                 sprite.index == major;
+        });
+    Require(!hasPrimaryOnHover && hasSecondaryOnHover,
+            "Route Map active episode tab must switch to Secondary on hover");
   }
   model.SetSelectionFromPointer(7, 2); // control 6: ReturnToLoad
   Model::Action action;

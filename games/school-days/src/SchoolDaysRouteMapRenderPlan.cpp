@@ -273,60 +273,80 @@ SchoolDaysRouteMapRenderPlan::Build(const SchoolDaysRouteMapModel &model) {
   out.reserve(static_cast<size_t>(page->count + 24));
   out.push_back(Base(layout));
 
-  // In the retail title -> LOAD -> RouteMap path, an absent SP checkpoint
-  // leaves the node as drawn by the base image; a present SP adds band 1.
-  // Band 3 is a separate state and must not stand in for an unlock.
-  for (int i = 0; i < page->count; ++i) {
-    if (!model.NodeAvailable(i)) continue;
-    constexpr NodeBand band = NodeBand::Locked;
-    out.push_back(FromRecord(Role::NodeAvailable, i,
-                             NodeRecordIndex(major, subpage, i, band),
-                             NodeRecord(major, subpage, i, band), layout));
-  }
-
-  // The first six records are pointer highlights.  The retail renderer keeps
-  // their objects alive but makes only the hovered episode visible; drawing
-  // all six gives every tab a blue border even with the pointer elsewhere.
-  for (int record = 0; record <= 10; ++record) {
-    // The original RouteMap base PNG already draws neutral "Close Route Map".
-    // Common record 6 is its blue CHIP hover, not an always-on base object.
-    if ((record < 6 || record == 6) && model.Selection() != record) continue;
-    out.push_back(FromRecord(Role::CommonControl, record, record,
-                             CommonRecord(record), layout));
-  }
-
-  // +0x3E4 is a native control index.  The original additionally verifies
-  // GetRouteMapPage before drawing; the model projection supplies -1 when the
-  // marker does not belong to the open page.
+  // Match SysMenuSDHQ.dll v1.02 FUN_1000C740 / FUN_1000CE40 / FUN_1000C3D0:
+  // For each node (control = 11 + i):
+  //   1) If globally visited (+0x3f4 / NodeHistory) or jumpable (+0x46c /
+  //      NodeAvailable): draw Band 3 (Available) when jumpable in the current
+  //      run, else Band 1 (Locked / visited globally only). Unvisited nodes
+  //      stay as drawn on the base PNG.
+  //   2) If this node is the current gameplay cursor (+0x3e4): draw Band 2.
+  //   3) If hovered (selection == 11 + i) and jumpable: draw Band 0 (Hover).
   const int marker = model.CurrentMarker();
-  const int currentLocal = marker - 11;
-  if (currentLocal >= 0 && currentLocal < page->count) {
-    const int record =
-        NodeRecordIndex(major, subpage, currentLocal, NodeBand::Current);
-    out.push_back(FromRecord(
-        Role::NodeCurrent, currentLocal, record,
-        NodeRecord(major, subpage, currentLocal, NodeBand::Current), layout));
-  }
-
-  const int primary = 11 + major;
-  out.push_back(FromRecord(Role::CurrentMajorPrimary, major, primary,
-                           CommonRecord(primary), layout));
-  const int secondary = 17 + major;
-  out.push_back(FromRecord(Role::CurrentMajorSecondary, major, secondary,
-                           CommonRecord(secondary), layout));
-
-  // Host virtual +0x34 gates this six-record pass; RouteMapModel names the
-  // same proven host distinction alternateHost.
-  if (model.AlternateHost()) {
-    for (int record = 23; record <= 28; ++record) {
-      out.push_back(FromRecord(Role::AlternateHostMajorMask, record - 23,
-                               record, CommonRecord(record), layout));
+  for (int i = 0; i < page->count; ++i) {
+    const int control = 11 + i;
+    const bool available = model.NodeAvailable(i);
+    if (model.NodeHistory(i) || available) {
+      const NodeBand band = available ? NodeBand::Available : NodeBand::Locked;
+      const Role role = available ? Role::NodeAvailable : Role::NodeLocked;
+      out.push_back(FromRecord(role, i,
+                               NodeRecordIndex(major, subpage, i, band),
+                               NodeRecord(major, subpage, i, band), layout));
+    }
+    if (control == marker) {
+      const int record =
+          NodeRecordIndex(major, subpage, i, NodeBand::Current);
+      out.push_back(FromRecord(
+          Role::NodeCurrent, i, record,
+          NodeRecord(major, subpage, i, NodeBand::Current), layout));
+    }
+    if (model.Selection() == control && model.IsControlAvailable(control)) {
+      const int record = NodeRecordIndex(major, subpage, i, NodeBand::Hover);
+      out.push_back(FromRecord(
+          Role::NodeHover, i, record,
+          NodeRecord(major, subpage, i, NodeBand::Hover), layout));
     }
   }
 
-  for (int record = 29; record <= 32; ++record) {
-    out.push_back(FromRecord(Role::NavigationOverlay, record - 29, record,
-                             CommonRecord(record), layout));
+  // Common controls 0..10 (episode tabs 0..5, Close 6, nav arrows 7..10) are
+  // hover highlights in FUN_1000C3D0: emit only when selected and available.
+  for (int record = 0; record <= 10; ++record) {
+    if (model.Selection() == record && model.IsControlAvailable(record)) {
+      out.push_back(FromRecord(Role::CommonControl, record, record,
+                               CommonRecord(record), layout));
+    }
+  }
+
+  // Disabled navigation arrow overlays (records 29..32) cover arrows 7..10
+  // only when the corresponding navigation control is unavailable.
+  for (int nav = 0; nav < 4; ++nav) {
+    if (!model.IsControlAvailable(7 + nav)) {
+      const int record = 29 + nav;
+      out.push_back(FromRecord(Role::NavigationOverlay, nav, record,
+                               CommonRecord(record), layout));
+    }
+  }
+
+  // Active episode tab highlight: FUN_1000C3D0 selects secondary (17 + major)
+  // when hovered, otherwise primary (11 + major), gated by availability.
+  if (model.IsControlAvailable(major)) {
+    if (model.Selection() == major) {
+      const int secondary = 17 + major;
+      out.push_back(FromRecord(Role::CurrentMajorSecondary, major, secondary,
+                               CommonRecord(secondary), layout));
+    } else {
+      const int primary = 11 + major;
+      out.push_back(FromRecord(Role::CurrentMajorPrimary, major, primary,
+                               CommonRecord(primary), layout));
+    }
+  }
+
+  // Host virtual +0x34 gates the alternate-host mask over episodes 2..6
+  // (records 24..28; episode 1 stays unmasked in FUN_1000C3D0).
+  if (model.AlternateHost()) {
+    for (int record = 24; record <= 28; ++record) {
+      out.push_back(FromRecord(Role::AlternateHostMajorMask, record - 23,
+                               record, CommonRecord(record), layout));
+    }
   }
   return out;
 }

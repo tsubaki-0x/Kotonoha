@@ -65,6 +65,11 @@ public:
     bool RecordCheckpoint(int route, int scene, const std::string& sceneKey,
                           KtrfStateStore* state,
                           Kotonoha_KtrfError* error);
+    bool RecordCheckpointWithSnapshot(int route, int scene,
+                                      const std::string& sceneKey,
+                                      SchoolDaysFlgH snapshot,
+                                      KtrfStateStore* state,
+                                      Kotonoha_KtrfError* error);
     bool RecordChoice(const std::string& sceneKey, int64_t value,
                       Kotonoha_KtrfError* error);
     bool ReadRecordedChoice(const std::string& sceneKey, int32_t* value,

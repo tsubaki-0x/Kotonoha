@@ -36,6 +36,7 @@ public:
         Base,
         NodeLocked,
         NodeAvailable,
+        NodeHover,
         CommonControl,
         NodeCurrent,
         CurrentMajorPrimary,
@@ -45,10 +46,11 @@ public:
     };
 
     // Native table layout is exactly 33 common records followed by four N-wide
-    // node bands. The historical labels below identify source ranges, not a
-    // proven display condition. Retail title LOAD samples show: no overlay for
-    // an absent global SP, band 1 for a present SP. Band 3 still needs a
-    // separate runtime trigger before its use can be reconstructed.
+    // node bands verified in SysMenuSDHQ.dll FUN_1000CE40 / FUN_1000C3D0:
+    //   Band 0 (Hover):     hovered jumpable node (+0x138)
+    //   Band 1 (Locked):    globally visited SP, not jumpable in current run
+    //   Band 2 (Current):   active gameplay cursor marker (+0x1e0)
+    //   Band 3 (Available): jumpable SP in current run (+0x46c != 0)
     enum class NodeBand : uint8_t {
         Hover = 0,
         Locked = 1,
@@ -93,13 +95,13 @@ public:
         return code < UINT16_C(0x80) ? 24 : 45;
     }
 
-    // This remains false until a native path proves band0 composition order.
-    static constexpr bool NodeHoverPrecedenceProven() { return false; }
+    // Proven via SysMenuSDHQ.dll v1.02 FUN_1000CE40 / FUN_1000C3D0:
+    // base, per-node loop (badge Band 1/3 -> optional current Band 2 ->
+    // optional hovered Band 0), hovered common 0..10, disabled nav 29..32,
+    // current major tab (17+major hovered else 11+major), optional alternate
+    // host mask 24..28.
+    static constexpr bool NodeHoverPrecedenceProven() { return true; }
 
-    // Draw order follows SysMenuSDHQ.dll FUN_1000CE40/FUN_1000F330:
-    // base, per-node unlocked pass, visible common 0..10, optional current
-    // node, current-major records 11+major and 17+major, optional alternate
-    // host records 23..28, then records 29..32.
     static std::vector<Sprite> Build(const SchoolDaysRouteMapModel& model);
 };
 

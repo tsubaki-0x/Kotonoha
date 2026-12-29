@@ -1164,6 +1164,43 @@ bool SchoolDaysKtrfSession::Advance(const char *trigger, StepResult *out,
   pendingHooks.clear();
   pendingEndings.clear();
 
+  // Retail RouteProcSDHQ.dll invokes FUN_100067c0(..., param_4=1) ->
+  // host->vtable[+0x00] (overflow.sdhq:callback_00) on every forward step that
+  // leaves any of the 161 authenticated SP100..SP644 scenes across all 55
+  // routes. Capture the pre-transition local FlgH here so SP checkpoints on
+  // routes whose KTRF transition did not emit callback_00 still record with
+  // exact pre-transition ROUTE/SCENE and feeling values.
+  bool hasSourceSpCheckpoint = false;
+  int sourceRoute = 0;
+  int sourceScene = 0;
+  std::string sourceSceneKey;
+  SchoolDaysFlgH sourceCheckpointFlags;
+  {
+    Kotonoha_KtrfNodeView sourceView{};
+    Kotonoha_KtrfError probeError{};
+    if (state.ReadCoordinate(&sourceRoute, &sourceScene, &probeError) &&
+        Kotonoha_KtrfCurrentNodeView(&adapter, &sourceView, &probeError) &&
+        sourceView.kind == KOTONOHA_KTRF_NODE_SCENE &&
+        sourceView.scene_key != nullptr &&
+        SchoolDaysBackRules::SpForScene(sourceRoute, sourceScene) > 0) {
+      const char *expectedKey =
+          SchoolDaysBackRules::SceneKeyFor(sourceRoute, sourceScene);
+      if (expectedKey != nullptr &&
+          sourceView.scene_key_length == std::strlen(expectedKey) &&
+          std::memcmp(sourceView.scene_key, expectedKey,
+                      sourceView.scene_key_length) == 0) {
+        sourceSceneKey.assign(sourceView.scene_key,
+                              sourceView.scene_key_length);
+        if (!persistence.CaptureLocalFlgH(state, &sourceCheckpointFlags,
+                                          error)) {
+          rollback();
+          return false;
+        }
+        hasSourceSpCheckpoint = true;
+      }
+    }
+  }
+
   SchoolDaysKtrfAssetAdvanceResult result{};
   if (!SchoolDaysKtrfAdvanceToAsset(&adapter, assetsRoot.c_str(), trigger,
                                     &result, error)) {
@@ -1176,6 +1213,19 @@ bool SchoolDaysKtrfSession::Advance(const char *trigger, StepResult *out,
   out->hooks = pendingHooks;
   out->endings = pendingEndings;
 
+  auto ensureSourceSpCheckpoint = [&]() -> bool {
+    if (!hasSourceSpCheckpoint || out->HasHook("overflow.sdhq:callback_00"))
+      return true;
+    if (!persistence.RecordCheckpointWithSnapshot(
+            sourceRoute, sourceScene, sourceSceneKey,
+            std::move(sourceCheckpointFlags), &state, error)) {
+      return false;
+    }
+    pendingHooks.emplace_back("overflow.sdhq:callback_00");
+    out->hooks.emplace_back("overflow.sdhq:callback_00");
+    return true;
+  };
+
   switch (result.advance.status) {
   case KOTONOHA_KTRF_ADVANCE_UNRESOLVED:
     out->kind = StepKind::Unresolved;
@@ -1186,7 +1236,8 @@ bool SchoolDaysKtrfSession::Advance(const char *trigger, StepResult *out,
   case KOTONOHA_KTRF_ADVANCE_ADVANCED: {
     size_t bytes = 0;
     out->kind = StepKind::Scene;
-    if (!ResolveOrsPhysicalPath(&result.asset, error) ||
+    if (!ensureSourceSpCheckpoint() ||
+        !ResolveOrsPhysicalPath(&result.asset, error) ||
         !ProbeResolvedOrs(result.asset, &bytes, error)) {
       rollback();
       return false;
@@ -1199,6 +1250,10 @@ bool SchoolDaysKtrfSession::Advance(const char *trigger, StepResult *out,
     return true;
   }
   case KOTONOHA_KTRF_ADVANCE_TERMINAL:
+    if (!ensureSourceSpCheckpoint()) {
+      rollback();
+      return false;
+    }
     out->kind = StepKind::Terminal;
     return true;
   default:

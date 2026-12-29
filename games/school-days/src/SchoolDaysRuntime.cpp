@@ -1492,9 +1492,12 @@ void Runtime::renderLoadTransition(Kotonoha::RendererRef renderer, uint64_t nowM
 
 void Runtime::beginTransportFade(Kotonoha::SchoolDaysTransportFade::Operation operation) {
   if (currentState != Kotonoha::GameState::Gameplay || panelOpen() ||
-      pendingSeek || pendingBackCapture || exitTransition.Active() ||
-      systemPanelTransition.Active() || transportFade.Active() ||
-      choiceMenuFrozen) return;
+      pendingSeek || pendingSceneAdvance || pendingBackCapture ||
+      exitTransition.Active() || systemPanelTransition.Active() ||
+      transportFade.Active() || choiceMenuFrozen ||
+      (!temporaryPlaybackActive() &&
+       (bridge.HasPendingHandoff() || handoffUiState != HandoffUiState::Idle)))
+    return;
   // Every route to SkipToEnd uses the same choice-aware target decision.
   // Capture it when the player clicks: a 500 ms fade must not recompute a
   // farther destination after SetSELECT becomes active in the meantime.
@@ -2308,11 +2311,16 @@ void Runtime::retireSceneEventPointers() {
   resetPreparedMedia();
   playing.clear();
   movieStates.clear();
+  moveSom.Reset();
   abcActivityCache.clear();
   abcVoices.clear();
   abcGroups.clear();
   abcTextures.clear();
   abcDecodedSurfaces.clear();
+  caption = choice = nullptr;
+  script = {};
+  timeline.Bind(&script);
+  if (gameScene) gameScene->clearChoiceCache();
 }
 
 std::unique_ptr<Kotonoha::MediaPlayer> Runtime::takePreparedMedia(
@@ -3344,8 +3352,17 @@ void Runtime::advance() {
   using Kind = Kotonoha::SchoolDaysKtrfGameplayBridge::StepKind;
   if (result.kind == Kind::BlockedChoice) {
     cancelPreparedCarryFrame();
-    choose(-1, /*manualSelection=*/false);
-    advance();
+    if (auto *presentation = static_cast<Presentation *>(bridge.CurrentGameplay())) {
+      script = presentation->data;
+      timeline.Bind(&script);
+    }
+    if (!committed) {
+      choose(-1, /*manualSelection=*/false);
+      advance();
+    } else {
+      paused = true;
+      setStatus("Blocked School Days choice already committed: " + scene.sceneKey);
+    }
   } else if (result.kind == Kind::SwappedScene) {
     openScene(result.scene);
     commitCarryFrame();
@@ -3355,6 +3372,10 @@ void Runtime::advance() {
     armHandoff();
   } else if (result.kind == Kind::Unresolved) {
     cancelPreparedCarryFrame();
+    if (auto *presentation = static_cast<Presentation *>(bridge.CurrentGameplay())) {
+      script = presentation->data;
+      timeline.Bind(&script);
+    }
     paused = true;
     setStatus("Unresolved School Days routing transition: " + scene.sceneKey);
   }
@@ -3471,6 +3492,10 @@ void Runtime::back() {
     backAtSceneStart = true;
   } else {
     cancelPreparedCarryFrame();
+    if (auto *presentation = static_cast<Presentation *>(bridge.CurrentGameplay())) {
+      script = presentation->data;
+      timeline.Bind(&script);
+    }
     setStatus("Beginning of available route history");
   }
 }
@@ -3575,27 +3600,55 @@ Kotonoha::SchoolDaysOptionalTick Runtime::protectedSkipToEndTarget() const {
 }
 
 void Runtime::requestSkipToEnd() {
-  if (choiceMenuFrozen) return;
+  if (choiceMenuFrozen || pendingSeek || pendingSceneAdvance ||
+      pendingBackCapture || transportFade.Active() ||
+      (!temporaryPlaybackActive() &&
+       (bridge.HasPendingHandoff() || handoffUiState != HandoffUiState::Idle)))
+    return;
   if (auto target = protectedSkipToEndTarget()) seek(*target);
 }
 
 void Runtime::skipToNextChoice() {
   if (choiceMenuFrozen) return;
+  if (pendingSeek || pendingSceneAdvance || pendingBackCapture ||
+      transportFade.Active() || frontendTransition.Active(SDL_GetTicks()) ||
+      exitTransition.Active() || loadTransition.Active() ||
+      systemPanelTransition.Active())
+    return;
   // Mode5 may travel across multiple scripts, but it cannot consume an
-  // already visible prompt. The normal pre-choice path remains unchanged.
+  // already visible prompt or run while a handoff/SaveFeel is already armed.
   if (choice != nullptr && unresolvedChoice()) return;
   if (temporaryPlaybackActive()) {
     setStatus("Next-choice skip is unavailable during Replay playback");
     return;
   }
+  if (bridge.HasPendingHandoff() || handoffUiState != HandoffUiState::Idle)
+    return;
+  // Retail Mode5 is a graceful no-op when the player is already inside the
+  // 1-second pre-choice arrival window (tick >= SkipFRAME - 24) on the active
+  // choice scene: let the remaining ticks play naturally into SetSELECT.
+  if (unresolvedChoice() && !protectedSkipToEndTarget()) return;
+
   commitCarryFrame();
   playing.clear();
   backAtSceneStart = false;
+  const Kotonoha::Gameplay *previousGameplay = bridge.CurrentGameplay();
   // Mode 5 may replace several Gameplay/ORS owners before it returns.
   retireSceneEventPointers();
   Kotonoha_KtrfError error{};
   Kotonoha::SchoolDaysKtrfGameplayBridge::StepResult result;
-  Check(bridge.AdvanceToNextChoice("ktrf:next", config.skip, &result, &error), error);
+  if (!bridge.AdvanceToNextChoice("ktrf:next", config.skip, &result, &error)) {
+    if (bridge.CurrentGameplay() != nullptr) {
+      if (bridge.CurrentGameplay() != previousGameplay) {
+        openScene(bridge.CurrentScene());
+      } else {
+        auto *presentation = static_cast<Presentation *>(bridge.CurrentGameplay());
+        script = presentation->data;
+        timeline.Bind(&script);
+      }
+    }
+    Check(false, error);
+  }
   using Kind = Kotonoha::SchoolDaysKtrfGameplayBridge::StepKind;
   switch (result.kind) {
   case Kind::BlockedChoice: {
@@ -3603,12 +3656,17 @@ void Runtime::skipToNextChoice() {
     // scripts before the router reaches the choice. Bind the final Gameplay
     // first, then apply the authored SkipFRAME boundary atomically so no tick-0
     // frame from the destination leaks to presentation.
-    if (scene.sceneKey != bridge.CurrentScene().sceneKey)
+    if (bridge.CurrentGameplay() != previousGameplay ||
+        scene.sceneKey != bridge.CurrentScene().sceneKey) {
       openScene(bridge.CurrentScene());
-    const auto target = protectedSkipToEndTarget();
-    if (!target)
-      throw std::runtime_error("School Days next-choice destination has no skip target");
-    seek(*target);
+    } else if (auto *presentation =
+                   static_cast<Presentation *>(bridge.CurrentGameplay())) {
+      script = presentation->data;
+      timeline.Bind(&script);
+    }
+    if (const auto target = protectedSkipToEndTarget()) {
+      seek(*target);
+    }
     break;
   }
   case Kind::SwappedScene:
@@ -3621,6 +3679,15 @@ void Runtime::skipToNextChoice() {
     armHandoff();
     break;
   case Kind::Unresolved:
+    if (bridge.CurrentGameplay() != nullptr) {
+      if (bridge.CurrentGameplay() != previousGameplay) {
+        openScene(bridge.CurrentScene());
+      } else {
+        auto *presentation = static_cast<Presentation *>(bridge.CurrentGameplay());
+        script = presentation->data;
+        timeline.Bind(&script);
+      }
+    }
     paused = true;
     setStatus("Unresolved School Days next-choice transition: " + scene.sceneKey);
     break;
@@ -3749,7 +3816,14 @@ void Runtime::update() {
   }
   if (pendingBackCapture) {
     if (engine && (engine->GetVisualTransition().hasLastPresented() ||
-                   engine->GetVisualTransition().outgoingValid())) back();
+                   engine->GetVisualTransition().outgoingValid())) {
+      try {
+        back();
+      } catch (const std::exception &error) {
+        pendingBackCapture = false;
+        setStatus(error.what());
+      }
+    }
     return;
   }
   if (pendingSceneAdvance) {
@@ -3769,7 +3843,13 @@ void Runtime::update() {
                   "LxH countdown fade IN: %s (SaveFeel countdown held until visible)",
                   scene.sceneKey.c_str());
     }
-    advance();
+    try {
+      advance();
+    } catch (const std::exception &error) {
+      pendingSceneAdvance = false;
+      paused = true;
+      setStatus(error.what());
+    }
     return;
   }
   if (lxhFade.ClockHeld()) {
@@ -4144,10 +4224,17 @@ void Runtime::renderGameplay(Kotonoha::RendererRef renderer, float) {
   // Neither entrance nor exit at full opacity is a drawable primary visual.
   // Copying the terminal black/white exit into LastPresented would make the
   // next scene's outgoing lease itself opaque, causing a transition flash.
+  const bool choiceVisibleOnFrame =
+      choice != nullptr &&
+      (choicePresentation.exitActive ||
+       choiceInteraction.VisibleAtTick(tick));
   const bool visualCoveredByFade =
       authoredFade.drawable && authoredFade.alpha == 255;
-  framePrimaryReady = primaryReady && !visualCoveredByFade &&
-                      !pendingSeek && !modal();
+  // On the 35 movie-backed SetSELECT scenes with no covering CreateBG, a
+  // pending first WMV frame must never let VisualTransition::compose() paint
+  // a stale carry-frame over the already rendered choice overlay.
+  framePrimaryReady = (primaryReady || choiceVisibleOnFrame) &&
+                      !visualCoveredByFade && !pendingSeek && !modal();
   frameBoundary = (pendingSceneAdvance || choicePresentation.finalFrameRendered) &&
                   !modal();
 }
@@ -6003,10 +6090,15 @@ bool Runtime::onScreenEvent(Kotonoha::EventRef event) {
   }
 #endif
   if (!systemUi.IsOpen()) {
-    return currentState == Kotonoha::GameState::Gameplay && gameScene &&
-           !panelOpen() &&
-           !frontendTransition.Active(SDL_GetTicks()) &&
-           gameScene->handleMenuBarEvent(event);
+    if (!(currentState == Kotonoha::GameState::Gameplay && gameScene &&
+          !panelOpen() && !frontendTransition.Active(SDL_GetTicks())))
+      return false;
+    try {
+      return gameScene->handleMenuBarEvent(event);
+    } catch (const std::exception &error) {
+      setStatus(error.what());
+      return true;
+    }
   }
   if (displayPanelOpen() && displayPanelResolutionOpen &&
       event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
@@ -6424,29 +6516,34 @@ bool Runtime::onEvent(Kotonoha::EventRef eventInput) {
                             (choice != nullptr && unresolvedChoice());
     if (choiceGate)
       return true;
+    const bool replay = replayPlayback && replayPlayback->IsOpen();
+    const bool endMode =
+        !temporaryPlaybackActive() &&
+        (bridge.HasPendingHandoff() || handoffUiState != HandoffUiState::Idle);
     // Keep the fork's explicit QA convenience keys and native Back/Skip
     // boundaries without overriding Ruaneri's Ctrl+accelerator table.
     if ((event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_ALT)) == 0) {
-      if (event.key.key == SDLK_F5 && !temporaryPlaybackActive()) {
+      if (event.key.key == SDLK_F5 && !temporaryPlaybackActive() && !endMode) {
         saveGame((documents / "QuickSave").string());
         return true;
       }
-      if (event.key.key == SDLK_F6 && !temporaryPlaybackActive()) {
+      if (event.key.key == SDLK_F6 && !temporaryPlaybackActive() && !endMode) {
         loadGame((documents / "QuickSave").string());
         return true;
       }
       if (event.key.key == SDLK_LEFT) {
-        back();
+        if (!endMode && !pendingSeek && !pendingSceneAdvance &&
+            !pendingBackCapture && !transportFade.Active())
+          back();
         return true;
       }
       if (event.key.key == SDLK_RIGHT) {
-        requestSkipToEnd();
+        if (!endMode && !pendingSeek && !pendingSceneAdvance &&
+            !pendingBackCapture && !transportFade.Active())
+          requestSkipToEnd();
         return true;
       }
     }
-    const bool replay = replayPlayback && replayPlayback->IsOpen();
-    const bool endMode =
-        !temporaryPlaybackActive() && bridge.HasPendingHandoff();
     const bool choiceActive = choice != nullptr && !committed &&
                               choiceInteraction.VisibleAtTick(tick);
     using Accel = Kotonoha::SchoolDaysInputPolicy::Accelerator;
@@ -6574,7 +6671,8 @@ Runtime::MenuBarProjection Runtime::menuBarProjection() const {
   // reveal it, rather than inheriting an old pre-choice hover/fade.
   projection.fullBarSuppressed =
       (choice != nullptr && unresolvedChoice()) ||
-      (!temporary && bridge.HasPendingHandoff());
+      (!temporary &&
+       (bridge.HasPendingHandoff() || handoffUiState != HandoffUiState::Idle));
   // SETSELECT presents choices without the Feel bar or normal chrome;
   // an enabled AUTO status chip is separately persistent. After a real
   // selection, the meter alone appears only if its native delta detector
@@ -7450,12 +7548,32 @@ void Runtime::refreshRouteMap() {
   const auto page = Kotonoha::SchoolDaysRouteMapModel::Page(major, subpage);
   const auto &state = bridge.Session().State();
   const auto &persistence = bridge.Session().Persistence();
+  // Match SysMenuSDHQ.dll v1.02 FUN_1000C740:
+  //   +0x3f4 (NodeHistory):   GlobalFlag SP%03d (shown as Band 1 when not
+  //                           jumpable in the current session, including
+  //                           Title -> LOAD -> RouteMap).
+  //   +0x46c (NodeAvailable): In-game session SP%03d + valid tag-3 checkpoint
+  //                           (shown as Band 3 + clickable + Band 0 hover).
+  const bool inGameplay = currentState == Kotonoha::GameState::Gameplay;
   for (int i = 0; i < page.nodeCount; ++i) {
     const auto key = Kotonoha::SchoolDaysRouteMapModel::NodeSpKey(major, subpage, i);
-    // RouteMap's unlocked nodes reflect the persisted global checkpoints.
-    // KTRF global defaults can also be nonzero on a fresh profile, so the
-    // sparse GlobalFlag document is the authoritative unlock source.
-    systemUi.SetRouteMapNodeAvailable(i, persistence.GlobalIntegerIsSet(key));
+    const bool seenGlobally = persistence.GlobalIntegerIsSet(key);
+    bool availableInRun = false;
+    if (inGameplay) {
+      int64_t sessionSp = 0;
+      Kotonoha_KtrfError spError{};
+      const int selector =
+          Kotonoha::SchoolDaysRouteMapModel::NodeSelector(major, subpage, i);
+      Kotonoha::SchoolDaysKtrfSession::RouteMapCheckpointPlan checkpointPlan;
+      if (selector > 0 &&
+          state.ReadSessionInt(key, &sessionSp, &spError) && sessionSp != 0 &&
+          bridge.Session().PlanRouteMapCheckpoint(selector, &checkpointPlan,
+                                                  &spError)) {
+        availableInRun = true;
+      }
+    }
+    systemUi.SetRouteMapNodeHistory(i, seenGlobally);
+    systemUi.SetRouteMapNodeAvailable(i, availableInRun);
   }
   int marker = -1;
   Kotonoha_KtrfError error{};
