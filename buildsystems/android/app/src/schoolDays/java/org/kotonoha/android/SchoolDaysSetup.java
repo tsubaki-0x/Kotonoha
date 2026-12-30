@@ -1,5 +1,6 @@
 package org.kotonoha.android;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -11,8 +12,8 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
@@ -47,6 +48,9 @@ import java.util.concurrent.Future;
 public final class SchoolDaysSetup extends Activity {
     private static final int PICK_FOLDER = 1;
     private static final int PLAY = 2;
+    private static final int REQUEST_STORAGE_PERMISSION = 3;
+    private static final String PREF_STORAGE_PERMISSION_REQUESTED =
+            "storagePermissionRequested";
 
     private static final int TAB_DISPLAY = 0;
     private static final int TAB_GRAPHICS = 1;
@@ -427,7 +431,7 @@ public final class SchoolDaysSetup extends Activity {
         findViewById(R.id.pick).setOnClickListener(v -> launchPicker());
         findViewById(R.id.retry).setOnClickListener(v -> {
             gameFailed = false;
-            if (SchoolDaysProvisioning.enabled() && !Environment.isExternalStorageManager()) {
+            if (SchoolDaysProvisioning.enabled() && !DocumentTree.hasExternalStorageAccess(this)) {
                 requestProvisioningAccess();
             }
             refresh();
@@ -842,21 +846,47 @@ public final class SchoolDaysSetup extends Activity {
     }
 
     private void requestProvisioningAccess() {
-        if (!SchoolDaysProvisioning.enabled() || Environment.isExternalStorageManager()) return;
+        if (!SchoolDaysProvisioning.enabled() || DocumentTree.hasExternalStorageAccess(this)) return;
         new AlertDialog.Builder(this)
                 .setTitle(R.string.sd_provision_title)
                 .setMessage(R.string.sd_provision_permission)
                 .setPositiveButton(R.string.sd_provision_grant, (dialog, which) -> {
-                    try {
-                        startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                Uri.parse("package:" + getPackageName())));
-                    } catch (ActivityNotFoundException error) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         try {
-                            startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (ActivityNotFoundException error) {
+                            try {
+                                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                            } catch (ActivityNotFoundException unavailable) {
+                                notice.show(getText(R.string.sd_denied));
+                            }
+                        }
+                        return;
+                    }
+                    boolean requestedBefore = getPreferences(MODE_PRIVATE)
+                            .getBoolean(PREF_STORAGE_PERMISSION_REQUESTED, false);
+                    boolean permanentlyDenied = requestedBefore
+                            && !shouldShowRequestPermissionRationale(
+                                    Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            && !shouldShowRequestPermissionRationale(
+                                    Manifest.permission.READ_EXTERNAL_STORAGE);
+                    if (permanentlyDenied) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:" + getPackageName())));
                         } catch (ActivityNotFoundException unavailable) {
                             notice.show(getText(R.string.sd_denied));
                         }
+                        return;
                     }
+                    getPreferences(MODE_PRIVATE).edit()
+                            .putBoolean(PREF_STORAGE_PERMISSION_REQUESTED, true)
+                            .apply();
+                    requestPermissions(new String[]{
+                            Manifest.permission.READ_EXTERNAL_STORAGE,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    }, REQUEST_STORAGE_PERMISSION);
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
@@ -1022,7 +1052,7 @@ public final class SchoolDaysSetup extends Activity {
         if (!preparing) {
             refresh();
         }
-        if (SchoolDaysProvisioning.enabled() && !Environment.isExternalStorageManager()
+        if (SchoolDaysProvisioning.enabled() && !DocumentTree.hasExternalStorageAccess(this)
                 && !getPreferences(MODE_PRIVATE).getBoolean("provisioningPermissionExplained", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("provisioningPermissionExplained", true).apply();
             requestProvisioningAccess();
@@ -1101,7 +1131,7 @@ public final class SchoolDaysSetup extends Activity {
 
         scan = worker.submit(() -> {
             try {
-                SchoolDaysProvisioning.install(getAssets());
+                SchoolDaysProvisioning.install(this, getAssets());
             } catch (IOException | RuntimeException error) {
                 Log.w("SchoolDaysSetup", "Cannot prepare default download folder (continuing scan)", error);
             }
@@ -1206,6 +1236,19 @@ public final class SchoolDaysSetup extends Activity {
                 gameFailed = false;
             } catch (IOException | RuntimeException e) {
                 Toast.makeText(this, R.string.sd_denied, Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_STORAGE_PERMISSION) {
+            if (DocumentTree.hasExternalStorageAccess(this)) {
+                gameFailed = false;
+                refresh();
+            } else {
+                notice.show(getText(R.string.sd_denied));
             }
         }
     }

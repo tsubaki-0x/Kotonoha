@@ -1,12 +1,16 @@
 package org.kotonoha.android;
 
+import android.Manifest;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import androidx.core.content.FileProvider;
@@ -48,8 +52,26 @@ public final class DocumentTree {
         return uri == null ? null : Uri.parse(uri);
     }
 
+    public static boolean hasExternalStorageAccess(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        if (context == null) return false;
+        boolean readGranted = context.checkSelfPermission(
+                Manifest.permission.READ_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean writeGranted = context.checkSelfPermission(
+                Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!readGranted || !writeGranted) return false;
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            return Environment.isExternalStorageLegacy();
+        }
+        return true;
+    }
+
     public boolean canRead(Uri uri) {
-        if (isLocalTree(uri)) return android.os.Environment.isExternalStorageManager()
+        if (isLocalTree(uri)) return hasExternalStorageAccess(context)
                 && localRoot.isDirectory();
         for (UriPermission grant : resolver.getPersistedUriPermissions()) {
             if (grant.isReadPermission() && grant.getUri().equals(uri)) return true;
@@ -60,7 +82,7 @@ public final class DocumentTree {
     public Uri activeTree() {
         Uri explicit = selected();
         if (explicit != null) return explicit;
-        if (localRoot != null && android.os.Environment.isExternalStorageManager()) {
+        if (localRoot != null && hasExternalStorageAccess(context)) {
             return Uri.fromFile(localRoot);
         }
         return null;

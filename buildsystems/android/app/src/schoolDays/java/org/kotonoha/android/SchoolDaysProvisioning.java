@@ -1,5 +1,6 @@
 package org.kotonoha.android;
 
+import android.content.Context;
 import android.content.res.AssetManager;
 import android.os.Environment;
 
@@ -69,8 +70,8 @@ final class SchoolDaysProvisioning {
                 Environment.DIRECTORY_DOWNLOADS), "SchoolDaysHQ");
     }
 
-    static void install(AssetManager assets) throws IOException {
-        if (!enabled() || !Environment.isExternalStorageManager()) return;
+    static void install(Context context, AssetManager assets) throws IOException {
+        if (!enabled() || !DocumentTree.hasExternalStorageAccess(context)) return;
         Path root = root().toPath();
         ensureDirectory(root);
         copyMissing(assets, ASSET_ROOT, "", root, root);

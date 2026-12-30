@@ -102,6 +102,7 @@ kotonoha_add_app(SchoolDays src/main.cpp)
 target_link_libraries(SchoolDays PRIVATE school_days)
 if(ANDROID)
     target_sources(SchoolDays PRIVATE src/SchoolDaysEmbeddedAssetsAndroid.cpp)
+    target_link_libraries(SchoolDays PRIVATE log)
 endif()
 set(KOTONOHA_SCHOOL_DAYS_RUNTIME_ASSETS_SOURCE "" CACHE PATH
     "Exact approved private School Days runtime assets directory")
