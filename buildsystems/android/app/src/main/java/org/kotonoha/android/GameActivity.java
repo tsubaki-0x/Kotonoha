@@ -11,6 +11,10 @@ import android.util.Log;
 import android.view.Display;
 import android.view.Surface;
 import android.view.SurfaceHolder;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
@@ -103,6 +107,16 @@ public final class GameActivity extends SDLActivity {
             Log.w("Kotonoha", "Cannot set KOTONOHA_ANDROID_NATIVE_LIB_DIR", error);
         }
         super.onCreate(savedInstanceState);
+        // SDLActivity.onCreate() queues COMMAND_CHANGE_WINDOW_STYLE(false),
+        // which resets WindowInsetsController to BEHAVIOR_DEFAULT (lean-back
+        // show-bars-by-touch on Android 11 / API 30). Post sticky immersive
+        // enforcement onto the decor view so it runs right after that message.
+        final Window window = getWindow();
+        if (window != null && window.getDecorView() != null) {
+            window.getDecorView().post(this::applyKotonohaImmersiveMode);
+        } else {
+            applyKotonohaImmersiveMode();
+        }
     }
 
     @Override
@@ -113,8 +127,11 @@ public final class GameActivity extends SDLActivity {
                 super.surfaceCreated(holder);
                 // A resumed Activity can receive a new Surface without another
                 // onResume or focus callback. The physical frame-rate request
-                // belongs to this Surface and must be applied again.
-                runOnUiThread(GameActivity.this::applyKotonohaDisplayPreference);
+                // and sticky immersive bars belong to this active window.
+                runOnUiThread(() -> {
+                    applyKotonohaImmersiveMode();
+                    applyKotonohaDisplayPreference();
+                });
             }
         };
     }
@@ -156,8 +173,57 @@ public final class GameActivity extends SDLActivity {
         kotonohaPreferredRefreshRate = requestedRefreshRate;
         runOnUiThread(() -> {
             applyKotonohaDisplayPreference();
+            applyKotonohaImmersiveMode();
         });
         return true;
+    }
+
+    private void applyKotonohaImmersiveMode() {
+        final Window window = getWindow();
+        if (window == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false);
+            final WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                // Explicitly enforce sticky immersive behavior on Android 11+ (API 30+):
+                // Android 11 defaults to BEHAVIOR_SHOW_BARS_BY_TOUCH, causing system bars
+                // to reappear on every screen tap unless TRANSIENT_BARS_BY_SWIPE is set.
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.statusBars()
+                        | WindowInsets.Type.navigationBars());
+            }
+            final WindowManager.LayoutParams params = window.getAttributes();
+            if (params.layoutInDisplayCutoutMode
+                    != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
+                params.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                window.setAttributes(params);
+            }
+        } else {
+            final View decorView = window.getDecorView();
+            if (decorView != null) {
+                decorView.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            }
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                final WindowManager.LayoutParams params = window.getAttributes();
+                if (params.layoutInDisplayCutoutMode
+                        != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
+                    params.layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    window.setAttributes(params);
+                }
+            }
+        }
+        SDLActivity.mFullscreenModeActive = true;
     }
 
     private void applyKotonohaDisplayPreference() {
@@ -187,13 +253,21 @@ public final class GameActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        runOnUiThread(this::applyKotonohaDisplayPreference);
+        runOnUiThread(() -> {
+            applyKotonohaImmersiveMode();
+            applyKotonohaDisplayPreference();
+        });
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) runOnUiThread(this::applyKotonohaDisplayPreference);
+        if (hasFocus) {
+            runOnUiThread(() -> {
+                applyKotonohaImmersiveMode();
+                applyKotonohaDisplayPreference();
+            });
+        }
     }
 
     @Override

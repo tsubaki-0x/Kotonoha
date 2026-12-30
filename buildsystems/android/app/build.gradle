@@ -172,7 +172,6 @@ android {
       create(flavor) {
         dimension 'game'
         if (flavor == 'schoolDays') {
-          minSdk 30
           versionCode 1000300
           versionName '1.0.3'
         }
@@ -186,7 +185,7 @@ android {
         externalNativeBuild {
           cmake {
             // Must match the variable consumed by the root CMakeLists.txt.
-            arguments "-DANDROID_PLATFORM=android-${flavor == 'schoolDays' ? 30 : 28}",
+            arguments '-DANDROID_PLATFORM=android-28',
               "-DKOTONOHA_BUILD_GAME=${game[0]}",
               "-DKOTONOHA_VCPKG_BASE_DIR=${rootProject.projectDir}/build/vcpkg${flavor in ['dokiDoki', 'katawaShoujo', 'launcher'] ? '-python' : ''}"
             targets game[1]
@@ -639,7 +638,9 @@ android.applicationVariants.all { variant ->
   }
   tasks.matching {
     it.name == "generate${taskSuffix}LintVitalReportModel" ||
-    it.name == "lintVitalAnalyze${taskSuffix}"
+    it.name == "lintVitalAnalyze${taskSuffix}" ||
+    it.name == "generate${taskSuffix}LintReportModel" ||
+    it.name == "lintAnalyze${taskSuffix}"
   }.configureEach {
     dependsOn assets
   }
