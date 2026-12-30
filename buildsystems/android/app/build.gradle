@@ -173,8 +173,8 @@ android {
       create(flavor) {
         dimension 'game'
         if (flavor == 'schoolDays') {
-          versionCode 1000300
-          versionName '1.0.3'
+          versionCode 1000400
+          versionName '1.0.4'
         }
         buildConfigField 'boolean', 'HAS_DISCORD_RPC', (flavor == 'schoolDays' && discordAar != null).toString()
         buildConfigField 'boolean', 'SCHOOL_DAYS_EMBEDDED_ASSETS', (flavor == 'schoolDays' && schoolDaysEmbeddedAssets).toString()
